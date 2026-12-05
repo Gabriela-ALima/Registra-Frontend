@@ -1,9 +1,10 @@
+import { Link } from 'react-router-dom';
+
 export function Navbar() {
   return (
     <header className="w-full bg-cream border-b border-border-subtle/60 sticky top-0 z-50">
       <div className="max-w-6xl mx-auto px-6 h-20 flex items-center justify-between">
-        {/* Logo */}
-        <a href="/" className="flex items-center gap-3">
+        <Link to="/" className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-full bg-teal-dark flex items-center justify-center text-white font-bold text-sm">
             A
           </div>
@@ -15,9 +16,8 @@ export function Navbar() {
               Comunidade que transforma
             </span>
           </div>
-        </a>
+        </Link>
 
-        {/* Navegação Central */}
         <nav className="hidden md:flex items-center gap-8 text-xs font-medium text-slate-600">
           <a href="#sobre" className="hover:text-teal-dark transition-colors">
             Sobre
@@ -30,20 +30,19 @@ export function Navbar() {
           </a>
         </nav>
 
-        {/* Ações à Direita */}
-        <div className="flex items-center gap-5">
-          <a
-            href="/login-associado"
+        <div className="flex items-center gap-4">
+          <Link
+            to="/login-associado"
             className="text-xs font-medium text-teal-dark hover:underline"
           >
             Área do Associado
-          </a>
-          <a
-            href="/login-colaborador"
+          </Link>
+          <Link
+            to="/login-colaborador"
             className="bg-teal-dark text-white text-xs font-medium px-4 py-2.5 rounded hover:bg-teal-dark/90 transition-colors"
           >
             Área do Colaborador
-          </a>
+          </Link>
         </div>
       </div>
     </header>
