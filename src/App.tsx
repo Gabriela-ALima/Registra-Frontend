@@ -11,6 +11,7 @@ import { EventosAssociado } from './pages/associado/EventosAssociado';
 import { MeusPagamentos } from './pages/associado/MeusPagamentos';
 import { ServicosAssociado } from './pages/associado/ServicosAssociado';
 import { MinhasReservas } from './pages/associado/MinhasReservas';
+import { SolicitacoesAssociado } from './pages/associado/SolicitacoesAssociado';
 
 function LayoutPublico() {
   return (
@@ -42,6 +43,7 @@ export function App() {
           <Route path="pagamentos" element={<MeusPagamentos />} />
           <Route path="servicos" element={<ServicosAssociado />} />
           <Route path="reservas" element={<MinhasReservas />} />
+          <Route path="solicitacoes" element={<SolicitacoesAssociado />} />
         </Route>
       </Routes>
     </BrowserRouter>
