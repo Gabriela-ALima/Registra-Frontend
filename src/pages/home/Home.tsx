@@ -1,6 +1,3 @@
-// Se você salvou a imagem em src/assets/, descomente a linha abaixo e use src={imagemComunidade}:
-// import imagemComunidade from '../../assets/comunidade-hero.jpg';
-
 interface ItemBeneficio {
   id: string;
   numero: string;
@@ -105,7 +102,6 @@ function IconeBeneficio({ tipo }: { tipo: ItemBeneficio['icone'] }) {
 export function Home() {
   return (
     <div>
-      {/* 1. BANNER PRINCIPAL + CARD FLUTUANTE */}
       <section className="relative">
         <div className="relative h-[540px] w-full overflow-hidden bg-teal-dark">
           <img
@@ -138,7 +134,6 @@ export function Home() {
           </div>
         </div>
 
-        {/* Card Flutuante de Chamada */}
         <div className="max-w-4xl mx-auto px-6 -mt-14 relative z-10">
           <div className="bg-teal-primary rounded-md px-8 py-7 shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
             <div>
@@ -163,7 +158,6 @@ export function Home() {
         </div>
       </section>
 
-      {/* 2. BENEFÍCIOS */}
       <section id="beneficios" className="py-24 max-w-6xl mx-auto px-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-14">
           <div>
@@ -196,7 +190,6 @@ export function Home() {
         </div>
       </section>
 
-      {/* 3. SOBRE NÓS */}
       <section id="sobre" className="w-full bg-teal-dark text-white">
         <div className="grid grid-cols-1 lg:grid-cols-12">
           <div className="lg:col-span-5 relative min-h-[380px] lg:min-h-[460px]">
@@ -249,7 +242,6 @@ export function Home() {
         </div>
       </section>
 
-      {/* 4. COMUNICADOS E PRÓXIMOS ENCONTROS */}
       <section id="comunicados" className="py-24 max-w-6xl mx-auto px-6">
         <div className="mb-12">
           <span className="text-[10px] font-semibold tracking-[0.2em] uppercase text-teal-primary block mb-2">
