@@ -8,6 +8,7 @@ import { MeuPainel } from './pages/associado/MeuPainel';
 import { MeuCadastro } from './pages/associado/MeuCadastro';
 import { MeusDocumentos } from './pages/associado/MeusDocumentos';
 import { EventosAssociado } from './pages/associado/EventosAssociado';
+import { MeusPagamentos } from './pages/associado/MeusPagamentos';
 
 function LayoutPublico() {
   return (
@@ -36,6 +37,7 @@ export function App() {
           <Route path="cadastro" element={<MeuCadastro />} />
           <Route path="documentos" element={<MeusDocumentos />} />
           <Route path="eventos" element={<EventosAssociado />} />
+          <Route path="pagamentos" element={<MeusPagamentos />} />
         </Route>
       </Routes>
     </BrowserRouter>
