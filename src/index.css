@@ -1,1 +1,18 @@
 @import "tailwindcss";
+
+@theme {
+  --color-cream: #FAF8F5;
+  --color-teal-dark: #112F35;
+  --color-teal-primary: #136F63;
+  --color-teal-hover: #0F594F;
+  --color-border-subtle: #E5E2DC;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--color-cream);
+  color: var(--color-teal-dark);
+}
