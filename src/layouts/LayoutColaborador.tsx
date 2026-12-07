@@ -10,6 +10,9 @@ const ITENS_MENU_COLABORADOR: ItemMenu[] = [
   { rotulo: 'Visão geral', rota: '/colaborador/visao-geral' },
   { rotulo: 'Associados', rota: '/colaborador/associados' },
   { rotulo: 'Aprovações', rota: '/colaborador/aprovacoes', badge: 2 },
+  { rotulo: 'Eventos', rota: '/colaborador/eventos' },
+  { rotulo: 'Reservas', rota: '/colaborador/reservas' },
+  { rotulo: 'Pagamentos', rota: '/colaborador/pagamentos' },
 ];
 
 export function LayoutColaborador() {

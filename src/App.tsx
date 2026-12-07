@@ -17,6 +17,9 @@ import { LayoutColaborador } from './layouts/LayoutColaborador';
 import { VisaoGeralColaborador } from './pages/colaborador/VisaoGeralColaborador';
 import { AssociadosColaborador } from './pages/colaborador/AssociadosColaborador';
 import { AprovacoesColaborador } from './pages/colaborador/AprovacoesColaborador';
+import { EventosColaborador } from './pages/colaborador/EventosColaborador';
+import { ReservasColaborador } from './pages/colaborador/ReservasColaborador';
+import { PagamentosColaborador } from './pages/colaborador/PagamentosColaborador';
 
 function LayoutPublico() {
   return (
@@ -57,6 +60,9 @@ export function App() {
           <Route path="visao-geral" element={<VisaoGeralColaborador />} />
           <Route path="associados" element={<AssociadosColaborador />} />
           <Route path="aprovacoes" element={<AprovacoesColaborador />} />
+          <Route path="eventos" element={<EventosColaborador />} />
+          <Route path="reservas" element={<ReservasColaborador />} />
+          <Route path="pagamentos" element={<PagamentosColaborador />} />
         </Route>
       </Routes>
     </BrowserRouter>
