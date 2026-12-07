@@ -15,6 +15,8 @@ import { SolicitacoesAssociado } from './pages/associado/SolicitacoesAssociado';
 import { LoginColaborador } from './pages/login-colaborador/LoginColaborador';
 import { LayoutColaborador } from './layouts/LayoutColaborador';
 import { VisaoGeralColaborador } from './pages/colaborador/VisaoGeralColaborador';
+import { AssociadosColaborador } from './pages/colaborador/AssociadosColaborador';
+import { AprovacoesColaborador } from './pages/colaborador/AprovacoesColaborador';
 
 function LayoutPublico() {
   return (
@@ -53,6 +55,8 @@ export function App() {
 
         <Route path="/colaborador" element={<LayoutColaborador />}>
           <Route path="visao-geral" element={<VisaoGeralColaborador />} />
+          <Route path="associados" element={<AssociadosColaborador />} />
+          <Route path="aprovacoes" element={<AprovacoesColaborador />} />
         </Route>
       </Routes>
     </BrowserRouter>
