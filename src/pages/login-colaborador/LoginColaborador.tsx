@@ -1,19 +1,18 @@
-import { useNavigate } from 'react-router-dom';
 import { LayoutLoginAmbiente } from '../../components/auth/LayoutLoginAmbiente';
+import { useEntrar } from '../../hooks/useEntrar';
 
 export function LoginColaborador() {
-  const navigate = useNavigate();
+  const { enviar, erro, carregando } = useEntrar('COLABORADOR');
 
   return (
     <LayoutLoginAmbiente
       breadcrumb="Área do Colaborador / Acesso"
       titulo="Área do Colaborador"
-      onEntrar={({ email, senha }) => {
-        console.log('Login do colaborador:', { email, senha });
-        navigate('/colaborador/visao-geral');
-      }}
-      linkInferiorTexto="Administrador da Associação"
-      linkInferiorRota="/login-administrador"
+      onEntrar={enviar}
+      erro={erro}
+      carregando={carregando}
+      linkInferiorTexto="Área do Associado"
+      linkInferiorRota="/login-associado"
     />
   );
 }

@@ -5,7 +5,9 @@ interface LayoutLoginAmbienteProps {
   breadcrumb: string;
   titulo: string;
   subtitulo?: string;
-  onEntrar: (dados: { email: string; senha: string }) => void;
+  onEntrar: (dados: { email: string; senha: string }) => void | Promise<void>;
+  erro?: string | null;
+  carregando?: boolean;
   rodapeExtra?: React.ReactNode;
   linkInferiorTexto?: string;
   linkInferiorRota?: string;
@@ -16,6 +18,8 @@ export function LayoutLoginAmbiente({
   titulo,
   subtitulo = 'Informe seu e-mail e senha para acessar este ambiente.',
   onEntrar,
+  erro = null,
+  carregando = false,
   rodapeExtra,
   linkInferiorTexto = 'Administrador da Associação',
   linkInferiorRota = '/login-colaborador',
@@ -25,12 +29,11 @@ export function LayoutLoginAmbiente({
 
   function lidarComEnvio(evento: React.FormEvent<HTMLFormElement>) {
     evento.preventDefault();
-    onEntrar({ email, senha });
+    void onEntrar({ email, senha });
   }
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2">
-      {/* Coluna esquerda institucional */}
       <aside className="relative bg-teal-dark text-white p-8 md:p-14 flex flex-col justify-between overflow-hidden min-h-[320px] lg:min-h-screen">
         <div
           aria-hidden="true"
@@ -146,11 +149,21 @@ export function LayoutLoginAmbiente({
               />
             </div>
 
+            {erro && (
+              <p
+                role="alert"
+                className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700"
+              >
+                {erro}
+              </p>
+            )}
+
             <button
               type="submit"
-              className="w-full h-10 bg-teal-primary hover:bg-teal-hover text-white text-xs font-semibold rounded-md transition-colors cursor-pointer mt-2"
+              disabled={carregando}
+              className="w-full h-10 bg-teal-primary hover:bg-teal-hover text-white text-xs font-semibold rounded-md transition-colors cursor-pointer mt-2 disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              Entrar no ambiente
+              {carregando ? 'Entrando...' : 'Entrar no ambiente'}
             </button>
           </form>
 

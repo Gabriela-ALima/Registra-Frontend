@@ -1,58 +1,28 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { NavbarAssociado } from '../associado/components/navbar/NavbarAssocaido';
 import { CardResumoAssociado } from '../associado/components/card/CardResumoAssociado';
 import { FooterAssociado } from '../associado/components/footer/FooterAssocaido';
+import { ErroApi, requisitar } from '../../api/cliente';
 
-type StatusPagamentoColaborador = 'Pago' | 'Pendente' | 'Atrasado';
+type SituacaoMensalidade = 'PAGO' | 'PENDENTE' | 'ATRASADO';
+type FiltroMensalidade = 'Todos' | SituacaoMensalidade;
 
-interface PagamentoColaboradorItem {
-  id: string;
-  associado: string;
-  referencia: string;
-  vencimento: string;
-  valor: number;
-  formaPagamento: string;
-  status: StatusPagamentoColaborador;
+interface AssociadoResumoMensalidade {
+  id: number;
+  nomeCompleto: string;
+  cpf?: string;
 }
 
-const PAGAMENTOS_COLABORADOR_MOCK: PagamentoColaboradorItem[] = [
-  {
-    id: '1',
-    associado: 'Mariana Costa',
-    referencia: 'Mensalidade Novembro/2026',
-    vencimento: '10/11/2026',
-    valor: 85.0,
-    formaPagamento: 'PIX',
-    status: 'Pago',
-  },
-  {
-    id: '2',
-    associado: 'João Oliveira',
-    referencia: 'Mensalidade Novembro/2026',
-    vencimento: '10/11/2026',
-    valor: 85.0,
-    formaPagamento: 'Boleto',
-    status: 'Pendente',
-  },
-  {
-    id: '3',
-    associado: 'Carlos Souza',
-    referencia: 'Taxa de Adesão',
-    vencimento: '02/11/2026',
-    valor: 120.0,
-    formaPagamento: 'PIX',
-    status: 'Pendente',
-  },
-  {
-    id: '4',
-    associado: 'Helena Lima',
-    referencia: 'Mensalidade Outubro/2026',
-    vencimento: '10/10/2026',
-    valor: 85.0,
-    formaPagamento: 'Boleto',
-    status: 'Atrasado',
-  },
-];
+interface MensalidadeApi {
+  id: number;
+  associadoId?: number;
+  associado?: AssociadoResumoMensalidade | null;
+  mesReferencia: string;
+  dataVencimento: string;
+  dataPagamento?: string | null;
+  valor: number | string;
+  situacao: SituacaoMensalidade;
+}
 
 function formatarMoeda(valor: number): string {
   return valor.toLocaleString('pt-BR', {
@@ -61,21 +31,64 @@ function formatarMoeda(valor: number): string {
   });
 }
 
+function formatarData(dataIso: string): string {
+  if (!dataIso) return '—';
+  const parteData = dataIso.slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(parteData)) {
+    const [ano, mes, dia] = parteData.split('-');
+    return `${dia}/${mes}/${ano}`;
+  }
+  const data = new Date(dataIso);
+  if (Number.isNaN(data.getTime())) return dataIso;
+  return data.toLocaleDateString('pt-BR');
+}
+
+function formatarReferencia(mesReferencia: string): string {
+  if (!mesReferencia) return '—';
+  const partes = mesReferencia.split('-');
+  if (partes.length === 2) {
+    const [ano, mes] = partes;
+    return `${mes}/${ano}`;
+  }
+  return mesReferencia;
+}
+
+function rotuloSituacao(situacao: SituacaoMensalidade): string {
+  switch (situacao) {
+    case 'PAGO':
+      return 'Pago';
+    case 'PENDENTE':
+      return 'Pendente';
+    case 'ATRASADO':
+      return 'Atrasado';
+  }
+}
+
+function obterNomeAssociado(item: MensalidadeApi): string {
+  if (item.associado?.nomeCompleto) {
+    return item.associado.nomeCompleto;
+  }
+  if (item.associadoId) {
+    return `Associado #${item.associadoId}`;
+  }
+  return 'Associado';
+}
+
 export function PagamentosColaborador() {
-  const [pagamentos, setPagamentos] = useState<PagamentoColaboradorItem[]>(
-    PAGAMENTOS_COLABORADOR_MOCK
-  );
+  const [mensalidades, setMensalidades] = useState<MensalidadeApi[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const [processandoId, setProcessandoId] = useState<number | null>(null);
+
   const [busca, setBusca] = useState('');
-  const [filtroStatus, setFiltroStatus] = useState<
-    'Todos' | StatusPagamentoColaborador
-  >('Todos');
+  const [filtroStatus, setFiltroStatus] = useState<FiltroMensalidade>('Todos');
 
   const [modalAberto, setModalAberto] = useState(false);
-  const [associado, setAssociado] = useState('');
-  const [referencia, setReferencia] = useState('');
-  const [vencimento, setVencimento] = useState('');
+  const [associadoIdInput, setAssociadoIdInput] = useState('');
+  const [mesReferencia, setMesReferencia] = useState('2026-12');
+  const [dataVencimento, setDataVencimento] = useState('');
   const [valor, setValor] = useState('85,00');
-  const [formaPagamento, setFormaPagamento] = useState('PIX');
   const [erroForm, setErroForm] = useState<string | null>(null);
   const [popupMensagem, setPopupMensagem] = useState<string | null>(null);
 
@@ -86,21 +99,73 @@ export function PagamentosColaborador() {
     }, 3200);
   }
 
+  const recarregarMensalidades = useCallback(async () => {
+    setCarregando(true);
+    setErroCarga(null);
+    try {
+      const lista = await requisitar<MensalidadeApi[]>('/mensalidades');
+      setMensalidades(lista);
+    } catch (excecao) {
+      setErroCarga(
+        excecao instanceof ErroApi
+          ? excecao.mensagens.join(' ')
+          : 'Não foi possível carregar as mensalidades.',
+      );
+    } finally {
+      setCarregando(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let ativo = true;
+
+    async function buscarInicial() {
+      try {
+        const lista = await requisitar<MensalidadeApi[]>('/mensalidades');
+        if (!ativo) return;
+        setMensalidades(lista);
+        setErroCarga(null);
+      } catch (excecao) {
+        if (!ativo) return;
+        setErroCarga(
+          excecao instanceof ErroApi
+            ? excecao.mensagens.join(' ')
+            : 'Não foi possível carregar as mensalidades.',
+        );
+      } finally {
+        if (ativo) {
+          setCarregando(false);
+        }
+      }
+    }
+
+    void buscarInicial();
+
+    return () => {
+      ativo = false;
+    };
+  }, []);
+
   function abrirModalNovaCobranca() {
-    setAssociado('');
-    setReferencia('');
-    setVencimento('');
+    setAssociadoIdInput('');
+    setMesReferencia('2026-12');
+    setDataVencimento('');
     setValor('85,00');
-    setFormaPagamento('PIX');
     setErroForm(null);
     setModalAberto(true);
   }
 
-  function handleCriarCobranca(e: React.FormEvent) {
+  async function handleCriarCobranca(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!associado.trim() || !referencia.trim() || !vencimento.trim()) {
-      setErroForm('Preencha associado, referência e data de vencimento.');
+    const idAssociado = Number(associadoIdInput.trim());
+    if (!Number.isInteger(idAssociado) || idAssociado <= 0) {
+      setErroForm('Informe um ID de associado válido.');
+      return;
+    }
+
+    if (!mesReferencia.trim() || !dataVencimento.trim()) {
+      setErroForm('Preencha o mês de referência e a data de vencimento.');
       return;
     }
 
@@ -110,73 +175,145 @@ export function PagamentosColaborador() {
       return;
     }
 
-    const novaCobranca: PagamentoColaboradorItem = {
-      id: `${Date.now()}`,
-      associado: associado.trim(),
-      referencia: referencia.trim(),
-      vencimento: vencimento.trim(),
-      valor: valorNumerico,
-      formaPagamento,
-      status: 'Pendente',
-    };
+    setSalvando(true);
+    setErroForm(null);
 
-    setPagamentos((anterior) => [novaCobranca, ...anterior]);
-    setModalAberto(false);
-    mostrarPopup(
-      `Cobrança de ${formatarMoeda(valorNumerico)} gerada para ${novaCobranca.associado}.`
-    );
+    try {
+      const criada = await requisitar<MensalidadeApi>('/mensalidades', {
+        metodo: 'POST',
+        corpo: {
+          associadoId: idAssociado,
+          mesReferencia: mesReferencia.trim(),
+          dataVencimento: dataVencimento.trim(),
+          valor: valorNumerico,
+        },
+      });
+
+      setMensalidades((anterior) => [criada, ...anterior]);
+      setModalAberto(false);
+      mostrarPopup(
+        `Mensalidade de ${formatarMoeda(Number(criada.valor))} gerada.`,
+      );
+    } catch (excecao) {
+      setErroForm(
+        excecao instanceof ErroApi
+          ? excecao.mensagens.join(' ')
+          : 'Não foi possível gerar a mensalidade.',
+      );
+    } finally {
+      setSalvando(false);
+    }
   }
 
-  function handleRegistrarBaixa(item: PagamentoColaboradorItem) {
-    setPagamentos((anterior) =>
-      anterior.map((p) => (p.id === item.id ? { ...p, status: 'Pago' } : p))
-    );
-    mostrarPopup(
-      `Pagamento de ${item.associado} (${item.referencia}) baixado como Pago.`
-    );
+  async function handleRegistrarBaixa(item: MensalidadeApi) {
+    setProcessandoId(item.id);
+    try {
+      const atualizada = await requisitar<MensalidadeApi>(
+        `/mensalidades/${item.id}/pagar`,
+        {
+          metodo: 'PATCH',
+        },
+      );
+
+      setMensalidades((anterior) =>
+        anterior.map((m) => (m.id === item.id ? atualizada : m)),
+      );
+      mostrarPopup(
+        `Pagamento de ${obterNomeAssociado(atualizada)} (${formatarReferencia(atualizada.mesReferencia)}) registrado.`,
+      );
+    } catch (excecao) {
+      mostrarPopup(
+        excecao instanceof ErroApi
+          ? excecao.mensagens.join(' ')
+          : 'Não foi possível registrar o pagamento.',
+      );
+    } finally {
+      setProcessandoId(null);
+    }
   }
 
-  const pagamentosFiltrados = useMemo(() => {
+  async function handleBaixarBoleto(item: MensalidadeApi) {
+    setProcessandoId(item.id);
+    try {
+      const token =
+        localStorage.getItem('token') ??
+        localStorage.getItem('access_token') ??
+        '';
+      const baseUrl =
+        (import.meta.env.VITE_API_URL as string | undefined)?.replace(
+          /\/+$/,
+          '',
+        ) ?? '';
+
+      const resposta = await fetch(`${baseUrl}/mensalidades/${item.id}/boleto`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
+
+      if (!resposta.ok) {
+        throw new Error('Falha ao baixar o boleto');
+      }
+
+      const blob = await resposta.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `mensalidade-${item.id}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      mostrarPopup('Não foi possível gerar ou baixar o boleto PDF.');
+    } finally {
+      setProcessandoId(null);
+    }
+  }
+
+  const mensalidadesFiltradas = useMemo(() => {
     const termo = busca.trim().toLowerCase();
 
-    return pagamentos.filter((item) => {
+    return mensalidades.filter((item) => {
       const bateStatus =
-        filtroStatus === 'Todos' || item.status === filtroStatus;
+        filtroStatus === 'Todos' || item.situacao === filtroStatus;
+      const nome = obterNomeAssociado(item).toLowerCase();
+      const ref = formatarReferencia(item.mesReferencia).toLowerCase();
+
       const bateBusca =
         !termo ||
-        item.associado.toLowerCase().includes(termo) ||
-        item.referencia.toLowerCase().includes(termo);
+        nome.includes(termo) ||
+        ref.includes(termo) ||
+        item.mesReferencia.toLowerCase().includes(termo);
 
       return bateStatus && bateBusca;
     });
-  }, [pagamentos, busca, filtroStatus]);
+  }, [mensalidades, busca, filtroStatus]);
 
-  const totalPago = pagamentos
-    .filter((p) => p.status === 'Pago')
-    .reduce((acc, item) => acc + item.valor, 0);
+  const totalPago = mensalidades
+    .filter((m) => m.situacao === 'PAGO')
+    .reduce((acc, item) => acc + Number(item.valor), 0);
 
-  const totalPendente = pagamentos
-    .filter((p) => p.status === 'Pendente')
-    .reduce((acc, item) => acc + item.valor, 0);
+  const totalPendente = mensalidades
+    .filter((m) => m.situacao === 'PENDENTE')
+    .reduce((acc, item) => acc + Number(item.valor), 0);
 
-  const totalAtrasado = pagamentos
-    .filter((p) => p.status === 'Atrasado')
-    .reduce((acc, item) => acc + item.valor, 0);
+  const totalAtrasado = mensalidades
+    .filter((m) => m.situacao === 'ATRASADO')
+    .reduce((acc, item) => acc + Number(item.valor), 0);
 
   return (
     <div className="flex flex-col min-h-[calc(100vh-8rem)] justify-between">
       <div className="space-y-5">
         <NavbarAssociado
-          breadcrumb="Associação Exemplo / Pagamentos"
-          titulo="Gestão financeira e pagamentos"
-          subtitulo="Acompanhe mensalidades, lance cobranças e registre baixas de pagamento."
+          breadcrumb="Associação Exemplo / Mensalidades"
+          titulo="Gestão financeira e mensalidades"
+          subtitulo="Acompanhe mensalidades, lance cobranças, baixe boletos e registre pagamentos."
           acao={
             <button
               type="button"
               onClick={abrirModalNovaCobranca}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-teal-primary hover:bg-teal-hover text-white text-xs font-semibold transition-colors cursor-pointer"
             >
-              <span>+ Nova cobrança</span>
+              <span>+ Nova mensalidade</span>
             </button>
           }
         />
@@ -185,7 +322,7 @@ export function PagamentosColaborador() {
           <CardResumoAssociado
             rotulo="Recebido"
             valor={formatarMoeda(totalPago)}
-            detalhe="Lançamentos quitados"
+            detalhe="Mensalidades pagas"
           />
           <CardResumoAssociado
             rotulo="Em aberto"
@@ -195,7 +332,7 @@ export function PagamentosColaborador() {
           <CardResumoAssociado
             rotulo="Em atraso"
             valor={formatarMoeda(totalAtrasado)}
-            detalhe="Vencidos sem baixa"
+            detalhe="Vencidas sem baixa"
           />
         </section>
 
@@ -204,25 +341,23 @@ export function PagamentosColaborador() {
             type="text"
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar por associado ou referência"
-            aria-label="Buscar lançamento"
+            placeholder="Buscar por associado ou referência (ex.: 11/2026)"
+            aria-label="Buscar mensalidade"
             className="flex-1 h-10 px-4 rounded-md border border-slate-200 bg-white text-xs text-teal-dark placeholder:text-slate-400 focus:outline-none focus:border-teal-primary"
           />
 
           <select
             value={filtroStatus}
             onChange={(e) =>
-              setFiltroStatus(
-                e.target.value as 'Todos' | StatusPagamentoColaborador
-              )
+              setFiltroStatus(e.target.value as FiltroMensalidade)
             }
-            aria-label="Filtrar por status"
+            aria-label="Filtrar por situação"
             className="h-10 px-3.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-teal-dark focus:outline-none focus:border-teal-primary sm:w-36 cursor-pointer"
           >
             <option value="Todos">Todos</option>
-            <option value="Pago">Pago</option>
-            <option value="Pendente">Pendente</option>
-            <option value="Atrasado">Atrasado</option>
+            <option value="PAGO">Pago</option>
+            <option value="PENDENTE">Pendente</option>
+            <option value="ATRASADO">Atrasado</option>
           </select>
         </section>
 
@@ -231,105 +366,138 @@ export function PagamentosColaborador() {
             Lançamentos e mensalidades
           </h2>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            {pagamentosFiltrados.length}{' '}
-            {pagamentosFiltrados.length === 1
-              ? 'lançamento encontrado'
-              : 'lançamentos encontrados'}
+            {mensalidadesFiltradas.length}{' '}
+            {mensalidadesFiltradas.length === 1
+              ? 'mensalidade encontrada'
+              : 'mensalidades encontradas'}
           </p>
 
-          <div className="overflow-x-auto mt-5">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-100/80 text-[10px] font-semibold tracking-[0.12em] uppercase text-slate-400">
-                  <th className="py-3 px-4 rounded-l-md">Associado</th>
-                  <th className="py-3 px-4">Referência</th>
-                  <th className="py-3 px-4">Vencimento</th>
-                  <th className="py-3 px-4">Valor</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 rounded-r-md">Ação</th>
-                </tr>
-              </thead>
+          {carregando && (
+            <p className="py-10 text-center text-xs text-slate-400">
+              Carregando mensalidades...
+            </p>
+          )}
 
-              {pagamentosFiltrados.length === 0 ? (
-                <tbody>
-                  <tr>
-                    <td
-                      colSpan={6}
-                      className="py-10 text-center text-xs text-slate-400"
-                    >
-                      Nenhum lançamento encontrado com os filtros atuais.
-                    </td>
+          {!carregando && erroCarga && (
+            <div
+              role="alert"
+              className="mt-5 flex items-center justify-between gap-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700"
+            >
+              <span>{erroCarga}</span>
+              <button
+                type="button"
+                onClick={recarregarMensalidades}
+                className="font-semibold underline cursor-pointer"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          )}
+
+          {!carregando && !erroCarga && (
+            <div className="overflow-x-auto mt-5">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-100/80 text-[10px] font-semibold tracking-[0.12em] uppercase text-slate-400">
+                    <th className="py-3 px-4 rounded-l-md">Associado</th>
+                    <th className="py-3 px-4">Referência</th>
+                    <th className="py-3 px-4">Vencimento</th>
+                    <th className="py-3 px-4">Valor</th>
+                    <th className="py-3 px-4">Situação</th>
+                    <th className="py-3 px-4 rounded-r-md">Ação</th>
                   </tr>
-                </tbody>
-              ) : (
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {pagamentosFiltrados.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50/50">
-                      <td className="py-4 px-4 align-top font-semibold text-teal-dark">
-                        {item.associado}
-                      </td>
+                </thead>
 
-                      <td className="py-4 px-4 align-top">
-                        <span className="text-slate-600 block">
-                          {item.referencia}
-                        </span>
-                        <span className="text-[11px] text-slate-400 block mt-0.5">
-                          Via {item.formaPagamento}
-                        </span>
-                      </td>
-
-                      <td className="py-4 px-4 align-top text-slate-500 whitespace-nowrap">
-                        {item.vencimento}
-                      </td>
-
-                      <td className="py-4 px-4 align-top font-semibold text-teal-dark whitespace-nowrap">
-                        {formatarMoeda(item.valor)}
-                      </td>
-
-                      <td className="py-4 px-4 align-top whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
-                            item.status === 'Pago'
-                              ? 'text-emerald-700'
-                              : item.status === 'Pendente'
-                              ? 'text-amber-700'
-                              : 'text-rose-600'
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              item.status === 'Pago'
-                                ? 'bg-emerald-600'
-                                : item.status === 'Pendente'
-                                ? 'bg-amber-600'
-                                : 'bg-rose-600'
-                            }`}
-                          />
-                          {item.status}
-                        </span>
-                      </td>
-
-                      <td className="py-4 px-4 align-top whitespace-nowrap">
-                        {item.status !== 'Pago' ? (
-                          <button
-                            type="button"
-                            onClick={() => handleRegistrarBaixa(item)}
-                            className="text-[11px] font-medium text-teal-primary hover:underline cursor-pointer"
-                          >
-                            Registrar baixa
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">
-                            Quitado
-                          </span>
-                        )}
+                {mensalidadesFiltradas.length === 0 ? (
+                  <tbody>
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="py-10 text-center text-xs text-slate-400"
+                      >
+                        Nenhuma mensalidade encontrada com os filtros atuais.
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              )}
-            </table>
-          </div>
+                  </tbody>
+                ) : (
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {mensalidadesFiltradas.map((item) => {
+                      const estaProcessando = processandoId === item.id;
+
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/50">
+                          <td className="py-4 px-4 align-top font-semibold text-teal-dark">
+                            {obterNomeAssociado(item)}
+                          </td>
+
+                          <td className="py-4 px-4 align-top text-slate-600">
+                            {formatarReferencia(item.mesReferencia)}
+                          </td>
+
+                          <td className="py-4 px-4 align-top text-slate-500 whitespace-nowrap">
+                            {formatarData(item.dataVencimento)}
+                          </td>
+
+                          <td className="py-4 px-4 align-top font-semibold text-teal-dark whitespace-nowrap">
+                            {formatarMoeda(Number(item.valor))}
+                          </td>
+
+                          <td className="py-4 px-4 align-top whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                                item.situacao === 'PAGO'
+                                  ? 'text-emerald-700'
+                                  : item.situacao === 'PENDENTE'
+                                    ? 'text-amber-700'
+                                    : 'text-rose-600'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  item.situacao === 'PAGO'
+                                    ? 'bg-emerald-600'
+                                    : item.situacao === 'PENDENTE'
+                                      ? 'bg-amber-600'
+                                      : 'bg-rose-600'
+                                }`}
+                              />
+                              {rotuloSituacao(item.situacao)}
+                            </span>
+                          </td>
+
+                          <td className="py-4 px-4 align-top whitespace-nowrap">
+                            <div className="flex items-center gap-3 text-[11px] font-medium">
+                              {item.situacao !== 'PAGO' && (
+                                <button
+                                  type="button"
+                                  disabled={estaProcessando}
+                                  onClick={() => handleRegistrarBaixa(item)}
+                                  className="text-teal-primary hover:underline disabled:opacity-50 cursor-pointer"
+                                >
+                                  {estaProcessando
+                                    ? 'Processando...'
+                                    : 'Registrar pagamento'}
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                disabled={estaProcessando}
+                                onClick={() => handleBaixarBoleto(item)}
+                                className="text-slate-600 hover:underline disabled:opacity-50 cursor-pointer"
+                              >
+                                Boleto PDF
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                )}
+              </table>
+            </div>
+          )}
         </section>
       </div>
 
@@ -338,24 +506,25 @@ export function PagamentosColaborador() {
           className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="titulo-modal-cobranca"
+          aria-labelledby="titulo-modal-mensalidade"
         >
           <div className="bg-white rounded-lg border border-slate-200 max-w-md w-full p-6">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <span className="text-[10px] font-semibold tracking-[0.16em] uppercase text-slate-400 block">
-                  Associação Exemplo / Pagamentos
+                  Associação Exemplo / Mensalidades
                 </span>
                 <h2
-                  id="titulo-modal-cobranca"
+                  id="titulo-modal-mensalidade"
                   className="text-base font-bold text-teal-dark mt-1"
                 >
-                  Nova cobrança
+                  Nova mensalidade
                 </h2>
               </div>
 
               <button
                 type="button"
+                disabled={salvando}
                 onClick={() => setModalAberto(false)}
                 aria-label="Fechar modal"
                 className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold flex items-center justify-center transition-colors cursor-pointer"
@@ -367,103 +536,84 @@ export function PagamentosColaborador() {
             <form onSubmit={handleCriarCobranca} className="mt-5 space-y-3.5">
               <div>
                 <label
-                  htmlFor="associado-cobranca"
+                  htmlFor="associado-id-mensalidade"
                   className="block text-[11px] font-semibold text-teal-dark mb-1"
                 >
-                  Associado
+                  ID do associado
                 </label>
                 <input
-                  id="associado-cobranca"
-                  type="text"
-                  value={associado}
+                  id="associado-id-mensalidade"
+                  type="number"
+                  min={1}
+                  value={associadoIdInput}
                   onChange={(e) => {
-                    setAssociado(e.target.value);
+                    setAssociadoIdInput(e.target.value);
                     if (erroForm) setErroForm(null);
                   }}
-                  placeholder="Ex.: Mariana Costa"
+                  placeholder="Ex.: 1"
                   className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
                 />
               </div>
 
-              <div>
-                <label
-                  htmlFor="referencia-cobranca"
-                  className="block text-[11px] font-semibold text-teal-dark mb-1"
-                >
-                  Referência / Descrição
-                </label>
-                <input
-                  id="referencia-cobranca"
-                  type="text"
-                  value={referencia}
-                  onChange={(e) => {
-                    setReferencia(e.target.value);
-                    if (erroForm) setErroForm(null);
-                  }}
-                  placeholder="Ex.: Mensalidade Dezembro/2026"
-                  className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label
-                    htmlFor="vencimento-cobranca"
+                    htmlFor="referencia-mensalidade"
+                    className="block text-[11px] font-semibold text-teal-dark mb-1"
+                  >
+                    Mês referência (AAAA-MM)
+                  </label>
+                  <input
+                    id="referencia-mensalidade"
+                    type="text"
+                    value={mesReferencia}
+                    onChange={(e) => {
+                      setMesReferencia(e.target.value);
+                      if (erroForm) setErroForm(null);
+                    }}
+                    placeholder="2026-12"
+                    className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="vencimento-mensalidade"
                     className="block text-[11px] font-semibold text-teal-dark mb-1"
                   >
                     Vencimento
                   </label>
                   <input
-                    id="vencimento-cobranca"
-                    type="text"
-                    value={vencimento}
+                    id="vencimento-mensalidade"
+                    type="date"
+                    value={dataVencimento}
                     onChange={(e) => {
-                      setVencimento(e.target.value);
+                      setDataVencimento(e.target.value);
                       if (erroForm) setErroForm(null);
                     }}
-                    placeholder="DD/MM/AAAA"
                     className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
                   />
                 </div>
+              </div>
 
-                <div>
-                  <label
-                    htmlFor="valor-cobranca"
-                    className="block text-[11px] font-semibold text-teal-dark mb-1"
-                  >
-                    Valor (R$)
-                  </label>
-                  <input
-                    id="valor-cobranca"
-                    type="text"
-                    value={valor}
-                    onChange={(e) => {
-                      setValor(e.target.value);
-                      if (erroForm) setErroForm(null);
-                    }}
-                    placeholder="85,00"
-                    className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="forma-cobranca"
-                    className="block text-[11px] font-semibold text-teal-dark mb-1"
-                  >
-                    Forma
-                  </label>
-                  <select
-                    id="forma-cobranca"
-                    value={formaPagamento}
-                    onChange={(e) => setFormaPagamento(e.target.value)}
-                    className="w-full h-9 px-3 rounded-md border border-slate-200 bg-white text-xs text-teal-dark focus:outline-none focus:border-teal-primary cursor-pointer"
-                  >
-                    <option value="PIX">PIX</option>
-                    <option value="Boleto">Boleto</option>
-                    <option value="Cartão">Cartão</option>
-                  </select>
-                </div>
+              <div>
+                <label
+                  htmlFor="valor-mensalidade"
+                  className="block text-[11px] font-semibold text-teal-dark mb-1"
+                >
+                  Valor (R$)
+                </label>
+                <input
+                  id="valor-mensalidade"
+                  type="text"
+                  value={valor}
+                  onChange={(e) => {
+                    setValor(e.target.value);
+                    if (erroForm) setErroForm(null);
+                  }}
+                  placeholder="85,00"
+                  className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
+                />
               </div>
 
               {erroForm && (
@@ -475,6 +625,7 @@ export function PagamentosColaborador() {
               <div className="pt-2 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
+                  disabled={salvando}
                   onClick={() => setModalAberto(false)}
                   className="px-3.5 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 transition-colors cursor-pointer"
                 >
@@ -482,9 +633,10 @@ export function PagamentosColaborador() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-md bg-teal-primary hover:bg-teal-hover text-white text-xs font-semibold transition-colors cursor-pointer"
+                  disabled={salvando}
+                  className="px-4 py-2 rounded-md bg-teal-primary hover:bg-teal-hover disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
                 >
-                  Gerar cobrança
+                  {salvando ? 'Gerando...' : 'Gerar mensalidade'}
                 </button>
               </div>
             </form>

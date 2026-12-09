@@ -1,4 +1,5 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useAutenticacao } from '../contextos/autenticacao-contexto';
 
 interface ItemMenu {
   rotulo: string;
@@ -9,7 +10,7 @@ interface ItemMenu {
 const ITENS_MENU_COLABORADOR: ItemMenu[] = [
   { rotulo: 'Visão geral', rota: '/colaborador/visao-geral' },
   { rotulo: 'Associados', rota: '/colaborador/associados' },
-  { rotulo: 'Aprovações', rota: '/colaborador/aprovacoes', badge: 2 },
+  { rotulo: 'Aprovações', rota: '/colaborador/aprovacoes' },
   { rotulo: 'Eventos', rota: '/colaborador/eventos' },
   { rotulo: 'Reservas', rota: '/colaborador/reservas' },
   { rotulo: 'Pagamentos', rota: '/colaborador/pagamentos' },
@@ -17,9 +18,17 @@ const ITENS_MENU_COLABORADOR: ItemMenu[] = [
 
 export function LayoutColaborador() {
   const navigate = useNavigate();
+  const { usuario, sair } = useAutenticacao();
+
+  const nomeExibicao =
+    (usuario && 'nome' in usuario && typeof usuario.nome === 'string' && usuario.nome.trim()) ||
+    (usuario && 'nomeCompleto' in usuario && typeof usuario.nomeCompleto === 'string' && usuario.nomeCompleto.trim()) ||
+    usuario?.email ||
+    'Colaborador';
 
   function handleSair() {
-    navigate('/');
+    sair();
+    navigate('/login-colaborador');
   }
 
   return (
@@ -101,7 +110,7 @@ export function LayoutColaborador() {
           <div className="flex items-center gap-4">
             <div className="text-right">
               <span className="text-xs font-semibold text-teal-dark block leading-tight">
-                Rafael Almeida
+                {nomeExibicao}
               </span>
               <span className="text-[10px] text-slate-400 block">
                 Colaborador de atendimento

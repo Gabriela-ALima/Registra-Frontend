@@ -1,122 +1,91 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { NavbarAssociado } from '../associado/components/navbar/NavbarAssocaido';
 import { FooterAssociado } from '../associado/components/footer/FooterAssocaido';
+import { ErroApi, requisitar } from '../../api/cliente';
 
-type StatusAssociado = 'Ativo' | 'Pendente' | 'Inativo';
-type CategoriaAssociado = 'Titular' | 'Voluntário' | 'Benemérito';
+type SituacaoApi = 'ATIVO' | 'INATIVO' | 'PENDENTE' | 'EM_ANALISE';
+type FiltroStatus = 'Todos' | SituacaoApi;
 
-interface AssociadoItem {
-  id: string;
-  nome: string;
-  cpfMascarado: string;
+interface AssociadoApi {
+  id: number;
+  nomeCompleto: string;
+  cpf: string;
   email: string;
-  telefone: string;
-  categoria: CategoriaAssociado;
-  entrada: string;
-  status: StatusAssociado;
+  telefone: string | null;
+  dataNascimento: string;
+  endereco: string;
+  cidade: string;
+  estado: string;
+  situacao: SituacaoApi;
+  motivoPendencia: string | null;
+  cadastroConcluido: boolean;
+  createdAt: string;
 }
 
 interface LocationStateAssociados {
   abrirModalNovo?: boolean;
 }
 
-const ASSOCIADOS_MOCK: AssociadoItem[] = [
-  {
-    id: '1',
-    nome: 'Mariana Costa',
-    cpfMascarado: '***.482.***-10',
-    email: 'mariana@exemplo.com',
-    telefone: '(19) 99631-4240',
-    categoria: 'Titular',
-    entrada: '12/03/2024',
-    status: 'Ativo',
-  },
-  {
-    id: '2',
-    nome: 'João Oliveira',
-    cpfMascarado: '***.125.***-44',
-    email: 'joao@exemplo.com',
-    telefone: '(19) 99102-8331',
-    categoria: 'Titular',
-    entrada: '20/05/2024',
-    status: 'Ativo',
-  },
-  {
-    id: '3',
-    nome: 'Ana Martins',
-    cpfMascarado: '***.907.***-21',
-    email: 'ana@exemplo.com',
-    telefone: '(19) 99221-6520',
-    categoria: 'Voluntário',
-    entrada: '28/10/2026',
-    status: 'Pendente',
-  },
-  {
-    id: '4',
-    nome: 'Carlos Souza',
-    cpfMascarado: '***.344.***-08',
-    email: 'carlos@exemplo.com',
-    telefone: '(19) 98902-1435',
-    categoria: 'Titular',
-    entrada: '27/10/2026',
-    status: 'Pendente',
-  },
-  {
-    id: '5',
-    nome: 'Helena Lima',
-    cpfMascarado: '***.781.***-92',
-    email: 'helena@exemplo.com',
-    telefone: '(19) 99781-0023',
-    categoria: 'Benemérito',
-    entrada: '03/08/2023',
-    status: 'Inativo',
-  },
-];
-
-function formatarCpfMascarado(valor: string): string {
-  const digitos = valor.replace(/\D/g, '');
-  if (digitos.length >= 9) {
-    const meio = digitos.slice(3, 6);
-    const fim = digitos.slice(9, 11).padEnd(2, '0');
-    return `***.${meio}.***-${fim}`;
-  }
-  return valor.trim() || '***.000.***-00';
+function mascararCpf(cpf: string): string {
+  const digitos = cpf.replace(/\D/g, '');
+  if (digitos.length !== 11) return cpf;
+  return `***.${digitos.slice(3, 6)}.***-${digitos.slice(9, 11)}`;
 }
 
-function obterDataHoje(): string {
-  const hoje = new Date();
-  const dia = String(hoje.getDate()).padStart(2, '0');
-  const mes = String(hoje.getMonth() + 1).padStart(2, '0');
-  const ano = hoje.getFullYear();
-  return `${dia}/${mes}/${ano}`;
+function formatarData(dataIso: string): string {
+  if (!dataIso) return '—';
+  const parteData = dataIso.slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(parteData)) {
+    const [ano, mes, dia] = parteData.split('-');
+    return `${dia}/${mes}/${ano}`;
+  }
+  const data = new Date(dataIso);
+  if (Number.isNaN(data.getTime())) return dataIso;
+  return data.toLocaleDateString('pt-BR');
+}
+
+function rotuloSituacao(situacao: SituacaoApi): string {
+  switch (situacao) {
+    case 'ATIVO':
+      return 'Ativo';
+    case 'PENDENTE':
+      return 'Pendente';
+    case 'EM_ANALISE':
+      return 'Em análise';
+    case 'INATIVO':
+      return 'Inativo';
+  }
 }
 
 export function AssociadosColaborador() {
   const location = useLocation();
   const state = (location.state as LocationStateAssociados | null) ?? null;
 
-  const [associados, setAssociados] = useState<AssociadoItem[]>(ASSOCIADOS_MOCK);
+  const [associados, setAssociados] = useState<AssociadoApi[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const [processandoId, setProcessandoId] = useState<number | null>(null);
+
   const [busca, setBusca] = useState('');
-  const [filtroStatus, setFiltroStatus] = useState<'Todos' | StatusAssociado>('Todos');
+  const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>('Todos');
 
   const [modalAberto, setModalAberto] = useState(false);
-  const [editandoId, setEditandoId] = useState<string | null>(null);
+  const [editandoItem, setEditandoItem] = useState<AssociadoApi | null>(null);
 
-  const [nome, setNome] = useState('');
+  const [nomeCompleto, setNomeCompleto] = useState('');
   const [cpf, setCpf] = useState('');
   const [email, setEmail] = useState('');
   const [telefone, setTelefone] = useState('');
-  const [categoria, setCategoria] = useState<CategoriaAssociado>('Titular');
-  const [statusForm, setStatusForm] = useState<StatusAssociado>('Ativo');
+  const [dataNascimento, setDataNascimento] = useState('');
+  const [endereco, setEndereco] = useState('');
+  const [cidade, setCidade] = useState('');
+  const [estado, setEstado] = useState('RS');
+  const [senha, setSenha] = useState('');
+
   const [erroForm, setErroForm] = useState<string | null>(null);
   const [popupMensagem, setPopupMensagem] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (state?.abrirModalNovo) {
-      abrirModalNovo();
-    }
-  }, [state?.abrirModalNovo]);
 
   function mostrarPopup(mensagem: string) {
     setPopupMensagem(mensagem);
@@ -125,108 +94,231 @@ export function AssociadosColaborador() {
     }, 3200);
   }
 
-  function abrirModalNovo() {
-    setEditandoId(null);
-    setNome('');
+  const recarregarAssociados = useCallback(async () => {
+    setCarregando(true);
+    setErroCarga(null);
+    try {
+      const lista = await requisitar<AssociadoApi[]>('/associados');
+      setAssociados(lista);
+    } catch (excecao) {
+      setErroCarga(
+        excecao instanceof ErroApi
+          ? excecao.mensagens.join(' ')
+          : 'Não foi possível carregar os associados.',
+      );
+    } finally {
+      setCarregando(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let ativo = true;
+
+    async function buscarInicial() {
+      try {
+        const lista = await requisitar<AssociadoApi[]>('/associados');
+        if (!ativo) return;
+        setAssociados(lista);
+        setErroCarga(null);
+      } catch (excecao) {
+        if (!ativo) return;
+        setErroCarga(
+          excecao instanceof ErroApi
+            ? excecao.mensagens.join(' ')
+            : 'Não foi possível carregar os associados.',
+        );
+      } finally {
+        if (ativo) {
+          setCarregando(false);
+        }
+      }
+    }
+
+    void buscarInicial();
+
+    return () => {
+      ativo = false;
+    };
+  }, []);
+
+  function prepararNovoModal() {
+    setEditandoItem(null);
+    setNomeCompleto('');
     setCpf('');
     setEmail('');
     setTelefone('');
-    setCategoria('Titular');
-    setStatusForm('Ativo');
+    setDataNascimento('');
+    setEndereco('');
+    setCidade('');
+    setEstado('RS');
+    setSenha('');
     setErroForm(null);
     setModalAberto(true);
   }
 
-  function abrirModalEditar(item: AssociadoItem) {
-    setEditandoId(item.id);
-    setNome(item.nome);
-    setCpf(item.cpfMascarado);
+  function abrirModalEditar(item: AssociadoApi) {
+    setEditandoItem(item);
+    setNomeCompleto(item.nomeCompleto);
+    setCpf(item.cpf);
     setEmail(item.email);
-    setTelefone(item.telefone);
-    setCategoria(item.categoria);
-    setStatusForm(item.status);
+    setTelefone(item.telefone ?? '');
+    setDataNascimento(item.dataNascimento ? item.dataNascimento.slice(0, 10) : '');
+    setEndereco(item.endereco ?? '');
+    setCidade(item.cidade ?? '');
+    setEstado(item.estado ?? 'RS');
+    setSenha('');
     setErroForm(null);
     setModalAberto(true);
   }
 
-  function handleSalvarAssociado(e: React.FormEvent) {
+  useEffect(() => {
+    if (!state?.abrirModalNovo) return;
+
+    const timer = window.setTimeout(() => {
+      prepararNovoModal();
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, [state?.abrirModalNovo]);
+
+  async function handleSalvarAssociado(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!nome.trim() || !email.trim()) {
-      setErroForm('Preencha pelo menos o nome e o e-mail do associado.');
+    const nomeLimpo = nomeCompleto.trim();
+    const cpfLimpo = cpf.replace(/\D/g, '');
+    const emailLimpo = email.trim();
+    const ufLimpa = estado.trim().toUpperCase();
+
+    if (!nomeLimpo || !emailLimpo) {
+      setErroForm('Preencha o nome completo e o e-mail.');
       return;
     }
 
-    if (editandoId) {
-      setAssociados((anterior) =>
-        anterior.map((item) =>
-          item.id === editandoId
-            ? {
-                ...item,
-                nome: nome.trim(),
-                cpfMascarado: cpf.includes('*') ? cpf.trim() : formatarCpfMascarado(cpf),
-                email: email.trim(),
-                telefone: telefone.trim() || item.telefone,
-                categoria,
-                status: statusForm,
-              }
-            : item
-        )
+    if (cpfLimpo.length !== 11) {
+      setErroForm('Informe um CPF válido com 11 dígitos.');
+      return;
+    }
+
+    setSalvando(true);
+    setErroForm(null);
+
+    try {
+      if (editandoItem) {
+        const payloadUpdate = {
+          nomeCompleto: nomeLimpo,
+          cpf: cpfLimpo,
+          email: emailLimpo,
+          telefone: telefone.trim() || undefined,
+          dataNascimento: dataNascimento || undefined,
+          endereco: endereco.trim() || undefined,
+          cidade: cidade.trim() || undefined,
+          estado: ufLimpa || undefined,
+        };
+
+        const atualizado = await requisitar<AssociadoApi>(
+          `/associados/${editandoItem.id}`,
+          {
+            metodo: 'PATCH',
+            corpo: payloadUpdate,
+          },
+        );
+
+        setAssociados((anterior) =>
+          anterior.map((item) =>
+            item.id === editandoItem.id ? atualizado : item,
+          ),
+        );
+        setModalAberto(false);
+        mostrarPopup(`Dados de ${atualizado.nomeCompleto} atualizados.`);
+      } else {
+        if (!dataNascimento || !endereco.trim() || !cidade.trim() || !senha) {
+          setErroForm(
+            'Preencha data de nascimento, endereço, cidade e senha (mín. 8 caracteres, com letras e números).',
+          );
+          setSalvando(false);
+          return;
+        }
+
+        const payloadCreate = {
+          nomeCompleto: nomeLimpo,
+          cpf: cpfLimpo,
+          email: emailLimpo,
+          telefone: telefone.trim() || undefined,
+          dataNascimento,
+          endereco: endereco.trim(),
+          cidade: cidade.trim(),
+          estado: ufLimpa || 'RS',
+          senha,
+        };
+
+        const criado = await requisitar<AssociadoApi>('/associados', {
+          metodo: 'POST',
+          corpo: payloadCreate,
+        });
+
+        setAssociados((anterior) => [criado, ...anterior]);
+        setModalAberto(false);
+        mostrarPopup(`Associado ${criado.nomeCompleto} cadastrado.`);
+      }
+    } catch (excecao) {
+      setErroForm(
+        excecao instanceof ErroApi
+          ? excecao.mensagens.join(' ')
+          : 'Não foi possível salvar o associado.',
       );
-      setModalAberto(false);
-      mostrarPopup(`Dados de ${nome.trim()} atualizados.`);
-      return;
+    } finally {
+      setSalvando(false);
     }
-
-    const novoAssociado: AssociadoItem = {
-      id: `${Date.now()}`,
-      nome: nome.trim(),
-      cpfMascarado: formatarCpfMascarado(cpf),
-      email: email.trim(),
-      telefone: telefone.trim() || '(19) 99000-0000',
-      categoria,
-      entrada: obterDataHoje(),
-      status: statusForm,
-    };
-
-    setAssociados((anterior) => [novoAssociado, ...anterior]);
-    setModalAberto(false);
-    mostrarPopup(`Associado ${novoAssociado.nome} cadastrado.`);
   }
 
-  function handleAlternarStatus(item: AssociadoItem) {
-    const proximoStatus: StatusAssociado =
-      item.status === 'Ativo' ? 'Inativo' : 'Ativo';
+  async function handleAlternarStatus(item: AssociadoApi) {
+    const vaiAtivar = item.situacao !== 'ATIVO';
+    const rota = vaiAtivar
+      ? `/associados/${item.id}/ativar`
+      : `/associados/${item.id}/desativar`;
 
-    setAssociados((anterior) =>
-      anterior.map((reg) =>
-        reg.id === item.id ? { ...reg, status: proximoStatus } : reg
-      )
-    );
-
-    mostrarPopup(
-      `${item.nome} agora está com status ${proximoStatus}.`
-    );
+    setProcessandoId(item.id);
+    try {
+      const atualizado = await requisitar<AssociadoApi>(rota, {
+        metodo: 'PATCH',
+      });
+      setAssociados((anterior) =>
+        anterior.map((reg) => (reg.id === item.id ? atualizado : reg)),
+      );
+      mostrarPopup(
+        `${atualizado.nomeCompleto} agora está ${rotuloSituacao(atualizado.situacao).toLowerCase()}.`,
+      );
+    } catch (excecao) {
+      mostrarPopup(
+        excecao instanceof ErroApi
+          ? excecao.mensagens.join(' ')
+          : 'Não foi possível alterar a situação do associado.',
+      );
+    } finally {
+      setProcessandoId(null);
+    }
   }
 
   const associadosFiltrados = useMemo(() => {
     const termo = busca.trim().toLowerCase();
+    const cpfBusca = busca.replace(/\D/g, '');
 
     return associados.filter((item) => {
       const bateStatus =
-        filtroStatus === 'Todos' || item.status === filtroStatus;
+        filtroStatus === 'Todos' || item.situacao === filtroStatus;
 
       const bateBusca =
         !termo ||
-        item.nome.toLowerCase().includes(termo) ||
-        item.email.toLowerCase().includes(termo);
+        item.nomeCompleto.toLowerCase().includes(termo) ||
+        item.email.toLowerCase().includes(termo) ||
+        (cpfBusca.length > 0 && item.cpf.includes(cpfBusca));
 
       return bateStatus && bateBusca;
     });
   }, [associados, busca, filtroStatus]);
 
-  function renderStatusBadge(status: StatusAssociado) {
-    if (status === 'Ativo') {
+  function renderStatusBadge(situacao: SituacaoApi) {
+    if (situacao === 'ATIVO') {
       return (
         <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
@@ -235,11 +327,11 @@ export function AssociadosColaborador() {
       );
     }
 
-    if (status === 'Pendente') {
+    if (situacao === 'PENDENTE' || situacao === 'EM_ANALISE') {
       return (
         <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-700">
           <span className="w-1.5 h-1.5 rounded-full bg-amber-600" />
-          Pendente
+          {rotuloSituacao(situacao)}
         </span>
       );
     }
@@ -262,7 +354,7 @@ export function AssociadosColaborador() {
           acao={
             <button
               type="button"
-              onClick={abrirModalNovo}
+              onClick={prepararNovoModal}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-teal-primary hover:bg-teal-hover text-white text-xs font-semibold transition-colors cursor-pointer"
             >
               <span>+ Novo associado</span>
@@ -272,34 +364,27 @@ export function AssociadosColaborador() {
 
         <section className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
           <div className="relative flex-1">
-            <span
-              aria-hidden="true"
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"
-            >
-              
-            </span>
             <input
               type="text"
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar por nome ou e-mail"
-              aria-label="Buscar por nome ou e-mail"
-              className="w-full h-10 pl-9 pr-4 rounded-md border border-slate-200 bg-white text-xs text-teal-dark placeholder:text-slate-400 focus:outline-none focus:border-teal-primary"
+              placeholder="Buscar por nome, e-mail ou CPF"
+              aria-label="Buscar por nome, e-mail ou CPF"
+              className="w-full h-10 px-3.5 rounded-md border border-slate-200 bg-white text-xs text-teal-dark placeholder:text-slate-400 focus:outline-none focus:border-teal-primary"
             />
           </div>
 
           <select
             value={filtroStatus}
-            onChange={(e) =>
-              setFiltroStatus(e.target.value as 'Todos' | StatusAssociado)
-            }
-            aria-label="Filtrar por status"
-            className="h-10 px-3.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-teal-dark focus:outline-none focus:border-teal-primary sm:w-32 cursor-pointer"
+            onChange={(e) => setFiltroStatus(e.target.value as FiltroStatus)}
+            aria-label="Filtrar por situação"
+            className="h-10 px-3.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-teal-dark focus:outline-none focus:border-teal-primary sm:w-36 cursor-pointer"
           >
             <option value="Todos">Todos</option>
-            <option value="Ativo">Ativo</option>
-            <option value="Pendente">Pendente</option>
-            <option value="Inativo">Inativo</option>
+            <option value="ATIVO">Ativo</option>
+            <option value="EM_ANALISE">Em análise</option>
+            <option value="PENDENTE">Pendente</option>
+            <option value="INATIVO">Inativo</option>
           </select>
         </section>
 
@@ -314,91 +399,124 @@ export function AssociadosColaborador() {
               : 'registros encontrados'}
           </p>
 
-          <div className="overflow-x-auto mt-5">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-100/80 text-[10px] font-semibold tracking-[0.12em] uppercase text-slate-400">
-                  <th className="py-3 px-4 rounded-l-md">Associado</th>
-                  <th className="py-3 px-4">Contato</th>
-                  <th className="py-3 px-4">Categoria</th>
-                  <th className="py-3 px-4">Entrada</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 rounded-r-md">Ação</th>
-                </tr>
-              </thead>
+          {carregando && (
+            <p className="py-10 text-center text-xs text-slate-400">
+              Carregando associados...
+            </p>
+          )}
 
-              {associadosFiltrados.length === 0 ? (
-                <tbody>
-                  <tr>
-                    <td
-                      colSpan={6}
-                      className="py-10 text-center text-xs text-slate-400"
-                    >
-                      Nenhum associado encontrado com os filtros atuais.
-                    </td>
+          {!carregando && erroCarga && (
+            <div
+              role="alert"
+              className="mt-5 flex items-center justify-between gap-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700"
+            >
+              <span>{erroCarga}</span>
+              <button
+                type="button"
+                onClick={recarregarAssociados}
+                className="font-semibold underline cursor-pointer"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          )}
+
+          {!carregando && !erroCarga && (
+            <div className="overflow-x-auto mt-5">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-100/80 text-[10px] font-semibold tracking-[0.12em] uppercase text-slate-400">
+                    <th className="py-3 px-4 rounded-l-md">Associado</th>
+                    <th className="py-3 px-4">Contato</th>
+                    <th className="py-3 px-4">Localidade</th>
+                    <th className="py-3 px-4">Cadastro</th>
+                    <th className="py-3 px-4">Situação</th>
+                    <th className="py-3 px-4 rounded-r-md">Ação</th>
                   </tr>
-                </tbody>
-              ) : (
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {associadosFiltrados.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50/50">
-                      <td className="py-4 px-4 align-top">
-                        <span className="font-semibold text-teal-dark block">
-                          {item.nome}
-                        </span>
-                        <span className="text-[11px] text-slate-400 block mt-0.5">
-                          {item.cpfMascarado}
-                        </span>
-                      </td>
+                </thead>
 
-                      <td className="py-4 px-4 align-top">
-                        <span className="text-slate-600 block">{item.email}</span>
-                        <span className="text-[11px] text-slate-400 block mt-0.5">
-                          {item.telefone}
-                        </span>
-                      </td>
-
-                      <td className="py-4 px-4 align-top text-slate-600">
-                        {item.categoria}
-                      </td>
-
-                      <td className="py-4 px-4 align-top text-slate-500 whitespace-nowrap">
-                        {item.entrada}
-                      </td>
-
-                      <td className="py-4 px-4 align-top whitespace-nowrap">
-                        {renderStatusBadge(item.status)}
-                      </td>
-
-                      <td className="py-4 px-4 align-top whitespace-nowrap">
-                        <div className="flex items-center gap-3 text-[11px] font-medium">
-                          <button
-                            type="button"
-                            onClick={() => abrirModalEditar(item)}
-                            className="text-teal-primary hover:underline cursor-pointer"
-                          >
-                            Editar
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleAlternarStatus(item)}
-                            className={
-                              item.status === 'Ativo'
-                                ? 'text-rose-600 hover:underline cursor-pointer'
-                                : 'text-teal-primary hover:underline cursor-pointer'
-                            }
-                          >
-                            {item.status === 'Ativo' ? 'Inativar' : 'Ativar'}
-                          </button>
-                        </div>
+                {associadosFiltrados.length === 0 ? (
+                  <tbody>
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="py-10 text-center text-xs text-slate-400"
+                      >
+                        Nenhum associado encontrado com os filtros atuais.
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              )}
-            </table>
-          </div>
+                  </tbody>
+                ) : (
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {associadosFiltrados.map((item) => {
+                      const estaProcessando = processandoId === item.id;
+                      const estaAtivo = item.situacao === 'ATIVO';
+
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/50">
+                          <td className="py-4 px-4 align-top">
+                            <span className="font-semibold text-teal-dark block">
+                              {item.nomeCompleto}
+                            </span>
+                            <span className="text-[11px] text-slate-400 block mt-0.5">
+                              {mascararCpf(item.cpf)}
+                            </span>
+                          </td>
+
+                          <td className="py-4 px-4 align-top">
+                            <span className="text-slate-600 block">
+                              {item.email}
+                            </span>
+                            <span className="text-[11px] text-slate-400 block mt-0.5">
+                              {item.telefone || 'Sem telefone'}
+                            </span>
+                          </td>
+
+                          <td className="py-4 px-4 align-top text-slate-600 whitespace-nowrap">
+                            {item.cidade}/{item.estado}
+                          </td>
+
+                          <td className="py-4 px-4 align-top text-slate-500 whitespace-nowrap">
+                            {formatarData(item.createdAt)}
+                          </td>
+
+                          <td className="py-4 px-4 align-top whitespace-nowrap">
+                            {renderStatusBadge(item.situacao)}
+                          </td>
+
+                          <td className="py-4 px-4 align-top whitespace-nowrap">
+                            <div className="flex items-center gap-3 text-[11px] font-medium">
+                              <button
+                                type="button"
+                                disabled={estaProcessando}
+                                onClick={() => abrirModalEditar(item)}
+                                className="text-teal-primary hover:underline disabled:opacity-50 cursor-pointer"
+                              >
+                                Editar
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={estaProcessando}
+                                onClick={() => handleAlternarStatus(item)}
+                                className={
+                                  estaAtivo
+                                    ? 'text-rose-600 hover:underline disabled:opacity-50 cursor-pointer'
+                                    : 'text-teal-primary hover:underline disabled:opacity-50 cursor-pointer'
+                                }
+                              >
+                                {estaAtivo ? 'Inativar' : 'Ativar'}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                )}
+              </table>
+            </div>
+          )}
         </section>
       </div>
 
@@ -409,7 +527,7 @@ export function AssociadosColaborador() {
           aria-modal="true"
           aria-labelledby="titulo-modal-associado"
         >
-          <div className="bg-white rounded-lg border border-slate-200 max-w-md w-full p-6">
+          <div className="bg-white rounded-lg border border-slate-200 max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <span className="text-[10px] font-semibold tracking-[0.16em] uppercase text-slate-400 block">
@@ -419,12 +537,13 @@ export function AssociadosColaborador() {
                   id="titulo-modal-associado"
                   className="text-base font-bold text-teal-dark mt-1"
                 >
-                  {editandoId ? 'Editar associado' : 'Novo associado'}
+                  {editandoItem ? 'Editar associado' : 'Novo associado'}
                 </h2>
               </div>
 
               <button
                 type="button"
+                disabled={salvando}
                 onClick={() => setModalAberto(false)}
                 aria-label="Fechar modal"
                 className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold flex items-center justify-center transition-colors cursor-pointer"
@@ -444,9 +563,9 @@ export function AssociadosColaborador() {
                 <input
                   id="nome-associado"
                   type="text"
-                  value={nome}
+                  value={nomeCompleto}
                   onChange={(e) => {
-                    setNome(e.target.value);
+                    setNomeCompleto(e.target.value);
                     if (erroForm) setErroForm(null);
                   }}
                   placeholder="Ex.: Lucas Ferreira"
@@ -484,7 +603,45 @@ export function AssociadosColaborador() {
                     type="text"
                     value={telefone}
                     onChange={(e) => setTelefone(e.target.value)}
-                    placeholder="(19) 99999-0000"
+                    placeholder="(51) 99999-0000"
+                    className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="email-associado"
+                    className="block text-[11px] font-semibold text-teal-dark mb-1"
+                  >
+                    E-mail
+                  </label>
+                  <input
+                    id="email-associado"
+                    type="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (erroForm) setErroForm(null);
+                    }}
+                    placeholder="associado@exemplo.com"
+                    className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="nascimento-associado"
+                    className="block text-[11px] font-semibold text-teal-dark mb-1"
+                  >
+                    Data de nascimento
+                  </label>
+                  <input
+                    id="nascimento-associado"
+                    type="date"
+                    value={dataNascimento}
+                    onChange={(e) => setDataNascimento(e.target.value)}
                     className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
                   />
                 </div>
@@ -492,67 +649,76 @@ export function AssociadosColaborador() {
 
               <div>
                 <label
-                  htmlFor="email-associado"
+                  htmlFor="endereco-associado"
                   className="block text-[11px] font-semibold text-teal-dark mb-1"
                 >
-                  E-mail
+                  Endereço (rua e número)
                 </label>
                 <input
-                  id="email-associado"
-                  type="email"
-                  value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    if (erroForm) setErroForm(null);
-                  }}
-                  placeholder="associado@exemplo.com"
+                  id="endereco-associado"
+                  type="text"
+                  value={endereco}
+                  onChange={(e) => setEndereco(e.target.value)}
+                  placeholder="Rua das Flores, 100"
                   className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
                   <label
-                    htmlFor="categoria-associado"
+                    htmlFor="cidade-associado"
                     className="block text-[11px] font-semibold text-teal-dark mb-1"
                   >
-                    Categoria
+                    Cidade
                   </label>
-                  <select
-                    id="categoria-associado"
-                    value={categoria}
-                    onChange={(e) =>
-                      setCategoria(e.target.value as CategoriaAssociado)
-                    }
-                    className="w-full h-9 px-3 rounded-md border border-slate-200 bg-white text-xs text-teal-dark focus:outline-none focus:border-teal-primary cursor-pointer"
-                  >
-                    <option value="Titular">Titular</option>
-                    <option value="Voluntário">Voluntário</option>
-                    <option value="Benemérito">Benemérito</option>
-                  </select>
+                  <input
+                    id="cidade-associado"
+                    type="text"
+                    value={cidade}
+                    onChange={(e) => setCidade(e.target.value)}
+                    placeholder="Charqueadas"
+                    className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
+                  />
                 </div>
 
                 <div>
                   <label
-                    htmlFor="status-associado"
+                    htmlFor="estado-associado"
                     className="block text-[11px] font-semibold text-teal-dark mb-1"
                   >
-                    Status
+                    UF
                   </label>
-                  <select
-                    id="status-associado"
-                    value={statusForm}
-                    onChange={(e) =>
-                      setStatusForm(e.target.value as StatusAssociado)
-                    }
-                    className="w-full h-9 px-3 rounded-md border border-slate-200 bg-white text-xs text-teal-dark focus:outline-none focus:border-teal-primary cursor-pointer"
-                  >
-                    <option value="Ativo">Ativo</option>
-                    <option value="Pendente">Pendente</option>
-                    <option value="Inativo">Inativo</option>
-                  </select>
+                  <input
+                    id="estado-associado"
+                    type="text"
+                    maxLength={2}
+                    value={estado}
+                    onChange={(e) => setEstado(e.target.value.toUpperCase())}
+                    placeholder="RS"
+                    className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark uppercase focus:outline-none focus:border-teal-primary"
+                  />
                 </div>
               </div>
+
+              {!editandoItem && (
+                <div>
+                  <label
+                    htmlFor="senha-associado"
+                    className="block text-[11px] font-semibold text-teal-dark mb-1"
+                  >
+                    Senha inicial
+                  </label>
+                  <input
+                    id="senha-associado"
+                    type="password"
+                    value={senha}
+                    onChange={(e) => setSenha(e.target.value)}
+                    placeholder="Mín. 8 caracteres, com letras e números"
+                    className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
+                  />
+                </div>
+              )}
 
               {erroForm && (
                 <p className="text-[11px] font-medium text-rose-600">
@@ -563,6 +729,7 @@ export function AssociadosColaborador() {
               <div className="pt-2 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
+                  disabled={salvando}
                   onClick={() => setModalAberto(false)}
                   className="px-3.5 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 transition-colors cursor-pointer"
                 >
@@ -570,9 +737,14 @@ export function AssociadosColaborador() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-md bg-teal-primary hover:bg-teal-hover text-white text-xs font-semibold transition-colors cursor-pointer"
+                  disabled={salvando}
+                  className="px-4 py-2 rounded-md bg-teal-primary hover:bg-teal-hover disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
                 >
-                  {editandoId ? 'Salvar alterações' : 'Cadastrar'}
+                  {salvando
+                    ? 'Salvando...'
+                    : editandoItem
+                      ? 'Salvar alterações'
+                      : 'Cadastrar'}
                 </button>
               </div>
             </form>

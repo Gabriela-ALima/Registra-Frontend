@@ -1,4 +1,7 @@
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { removerToken } from '../api/cliente';
+import { buscarMeuCadastro } from '../api/associados';
 
 interface ItemMenu {
   rotulo: string;
@@ -13,14 +16,37 @@ const MENU_ASSOCIADO: ItemMenu[] = [
   { rotulo: 'Pagamentos', caminho: '/associado/pagamentos' },
   { rotulo: 'Serviços', caminho: '/associado/servicos' },
   { rotulo: 'Reservas', caminho: '/associado/reservas' },
-  { rotulo: 'Solicitações', caminho: '/associado/solicitacoes' },
 ];
 
 export function LayoutAssociado() {
   const navigate = useNavigate();
+  const [nomeUsuario, setNomeUsuario] = useState<string>('Associado');
+
+  useEffect(() => {
+    let ativo = true;
+
+    buscarMeuCadastro()
+      .then((dados) => {
+        if (!ativo) return;
+        const nome =
+          dados?.nomeCompleto?.trim() ||
+          ('nome' in dados && typeof dados.nome === 'string'
+            ? dados.nome.trim()
+            : '') ||
+          'Associado';
+        setNomeUsuario(nome);
+      })
+      .catch(() => {
+        // mantém fallback neutro caso não carregue no layout
+      });
+
+    return () => {
+      ativo = false;
+    };
+  }, []);
 
   function sairDoAmbiente() {
-    // Depois você pode limpar token/estado de sessão aqui
+    removerToken();
     navigate('/login-associado');
   }
 
@@ -96,7 +122,7 @@ export function LayoutAssociado() {
           <div className="flex items-center gap-4">
             <div className="text-right leading-tight">
               <span className="block text-xs font-semibold text-teal-dark">
-                Mariana Costa
+                {nomeUsuario}
               </span>
               <span className="block text-[10px] text-slate-400">
                 Associado

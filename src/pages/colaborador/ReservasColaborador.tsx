@@ -1,12 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { NavbarAssociado } from '../associado/components/navbar/NavbarAssocaido';
 import { CardResumoAssociado } from '../associado/components/card/CardResumoAssociado';
 import { FooterAssociado } from '../associado/components/footer/FooterAssocaido';
+import { ErroApi, requisitar } from '../../api/cliente';
 
 type StatusReservaColaborador = 'Confirmada' | 'Pendente' | 'Cancelada';
 
 interface ReservaColaboradorItem {
-  id: string;
+  id: string | number;
   espaco: string;
   solicitante: string;
   data: string;
@@ -14,36 +15,6 @@ interface ReservaColaboradorItem {
   observacao?: string;
   status: StatusReservaColaborador;
 }
-
-const RESERVAS_COLABORADOR_MOCK: ReservaColaboradorItem[] = [
-  {
-    id: '1',
-    espaco: 'Quadra poliesportiva',
-    solicitante: 'Mariana Costa',
-    data: '12/12/2026',
-    horario: '18:00',
-    observacao: 'Treino recreativo de vôlei',
-    status: 'Confirmada',
-  },
-  {
-    id: '2',
-    espaco: 'Quiosque com churrasqueira',
-    solicitante: 'João Oliveira',
-    data: '14/12/2026',
-    horario: '14:00',
-    observacao: 'Confraternização familiar',
-    status: 'Pendente',
-  },
-  {
-    id: '3',
-    espaco: 'Auditório Principal',
-    solicitante: 'Uso Interno (Diretoria)',
-    data: '18/12/2026',
-    horario: '19:00',
-    observacao: 'Reunião de planejamento',
-    status: 'Confirmada',
-  },
-];
 
 const ESPACOS_DISPONIVEIS = [
   'Quadra poliesportiva',
@@ -62,9 +33,14 @@ const HORARIOS_DISPONIVEIS = [
 ];
 
 export function ReservasColaborador() {
-  const [reservas, setReservas] = useState<ReservaColaboradorItem[]>(
-    RESERVAS_COLABORADOR_MOCK
+  const [reservas, setReservas] = useState<ReservaColaboradorItem[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const [processandoId, setProcessandoId] = useState<string | number | null>(
+    null,
   );
+
   const [busca, setBusca] = useState('');
   const [filtroStatus, setFiltroStatus] = useState<
     'Todos' | StatusReservaColaborador
@@ -86,6 +62,53 @@ export function ReservasColaborador() {
     }, 3200);
   }
 
+  const recarregarReservas = useCallback(async () => {
+    setCarregando(true);
+    setErroCarga(null);
+    try {
+      const lista = await requisitar<ReservaColaboradorItem[]>('/reservas');
+      setReservas(lista);
+    } catch (excecao) {
+      setErroCarga(
+        excecao instanceof ErroApi
+          ? excecao.mensagens.join(' ')
+          : 'Não foi possível carregar as reservas.',
+      );
+    } finally {
+      setCarregando(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let ativo = true;
+
+    async function buscarInicial() {
+      try {
+        const lista = await requisitar<ReservaColaboradorItem[]>('/reservas');
+        if (!ativo) return;
+        setReservas(lista);
+        setErroCarga(null);
+      } catch (excecao) {
+        if (!ativo) return;
+        setErroCarga(
+          excecao instanceof ErroApi
+            ? excecao.mensagens.join(' ')
+            : 'Não foi possível carregar as reservas.',
+        );
+      } finally {
+        if (ativo) {
+          setCarregando(false);
+        }
+      }
+    }
+
+    void buscarInicial();
+
+    return () => {
+      ativo = false;
+    };
+  }, []);
+
   function abrirModalNovaReserva() {
     setEspaco(ESPACOS_DISPONIVEIS[0]);
     setSolicitante('');
@@ -96,7 +119,7 @@ export function ReservasColaborador() {
     setModalAberto(true);
   }
 
-  function handleCriarReserva(e: React.FormEvent) {
+  async function handleCriarReserva(e: React.FormEvent) {
     e.preventDefault();
 
     if (!solicitante.trim() || !data.trim()) {
@@ -109,43 +132,76 @@ export function ReservasColaborador() {
         r.espaco === espaco &&
         r.data === data.trim() &&
         r.horario === horario &&
-        r.status !== 'Cancelada'
+        r.status !== 'Cancelada',
     );
 
     if (conflito) {
-      setErroForm('Já existe uma reserva ativa para este espaço, data e horário.');
+      setErroForm(
+        'Já existe uma reserva ativa para este espaço, data e horário.',
+      );
       return;
     }
 
-    const novaReserva: ReservaColaboradorItem = {
-      id: `${Date.now()}`,
-      espaco,
-      solicitante: solicitante.trim(),
-      data: data.trim(),
-      horario,
-      observacao: observacao.trim() || undefined,
-      status: 'Confirmada',
-    };
+    setSalvando(true);
+    setErroForm(null);
 
-    setReservas((anterior) => [novaReserva, ...anterior]);
-    setModalAberto(false);
-    mostrarPopup(
-      `Reserva criada: ${novaReserva.espaco} em ${novaReserva.data} às ${novaReserva.horario}.`
-    );
+    try {
+      const criada = await requisitar<ReservaColaboradorItem>('/reservas', {
+        metodo: 'POST',
+        corpo: {
+          espaco,
+          solicitante: solicitante.trim(),
+          data: data.trim(),
+          horario,
+          observacao: observacao.trim() || undefined,
+          status: 'Confirmada',
+        },
+      });
+
+      setReservas((anterior) => [criada, ...anterior]);
+      setModalAberto(false);
+      mostrarPopup(
+        `Reserva criada: ${criada.espaco} em ${criada.data} às ${criada.horario}.`,
+      );
+    } catch (excecao) {
+      setErroForm(
+        excecao instanceof ErroApi
+          ? excecao.mensagens.join(' ')
+          : 'Não foi possível criar a reserva.',
+      );
+    } finally {
+      setSalvando(false);
+    }
   }
 
-  function handleAtualizarStatus(
+  async function handleAtualizarStatus(
     reserva: ReservaColaboradorItem,
-    novoStatus: StatusReservaColaborador
+    novoStatus: StatusReservaColaborador,
   ) {
-    setReservas((anterior) =>
-      anterior.map((r) =>
-        r.id === reserva.id ? { ...r, status: novoStatus } : r
-      )
-    );
-    mostrarPopup(
-      `Reserva de ${reserva.solicitante} (${reserva.espaco}) marcada como ${novoStatus.toLowerCase()}.`
-    );
+    setProcessandoId(reserva.id);
+    try {
+      const atualizada = await requisitar<ReservaColaboradorItem>(
+        `/reservas/${reserva.id}`,
+        {
+          metodo: 'PATCH',
+          corpo: { status: novoStatus },
+        },
+      );
+      setReservas((anterior) =>
+        anterior.map((r) => (r.id === reserva.id ? atualizada : r)),
+      );
+      mostrarPopup(
+        `Reserva de ${atualizada.solicitante} (${atualizada.espaco}) marcada como ${atualizada.status.toLowerCase()}.`,
+      );
+    } catch (excecao) {
+      mostrarPopup(
+        excecao instanceof ErroApi
+          ? excecao.mensagens.join(' ')
+          : 'Não foi possível atualizar a reserva.',
+      );
+    } finally {
+      setProcessandoId(null);
+    }
   }
 
   const reservasFiltradas = useMemo(() => {
@@ -165,7 +221,7 @@ export function ReservasColaborador() {
   }, [reservas, busca, filtroStatus]);
 
   const totalConfirmadas = reservas.filter(
-    (r) => r.status === 'Confirmada'
+    (r) => r.status === 'Confirmada',
   ).length;
   const totalPendentes = reservas.filter((r) => r.status === 'Pendente').length;
 
@@ -205,7 +261,6 @@ export function ReservasColaborador() {
           />
         </section>
 
-        {/* Busca e filtro */}
         <section className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
           <input
             type="text"
@@ -220,7 +275,7 @@ export function ReservasColaborador() {
             value={filtroStatus}
             onChange={(e) =>
               setFiltroStatus(
-                e.target.value as 'Todos' | StatusReservaColaborador
+                e.target.value as 'Todos' | StatusReservaColaborador,
               )
             }
             aria-label="Filtrar por status"
@@ -244,110 +299,140 @@ export function ReservasColaborador() {
               : 'reservas encontradas'}
           </p>
 
-          <div className="overflow-x-auto mt-5">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-100/80 text-[10px] font-semibold tracking-[0.12em] uppercase text-slate-400">
-                  <th className="py-3 px-4 rounded-l-md">Espaço</th>
-                  <th className="py-3 px-4">Solicitante</th>
-                  <th className="py-3 px-4">Data e horário</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 rounded-r-md">Ação</th>
-                </tr>
-              </thead>
+          {carregando && (
+            <p className="py-10 text-center text-xs text-slate-400">
+              Carregando reservas...
+            </p>
+          )}
 
-              {reservasFiltradas.length === 0 ? (
-                <tbody>
-                  <tr>
-                    <td
-                      colSpan={5}
-                      className="py-10 text-center text-xs text-slate-400"
-                    >
-                      Nenhuma reserva encontrada com os filtros atuais.
-                    </td>
+          {!carregando && erroCarga && (
+            <div
+              role="alert"
+              className="mt-5 flex items-center justify-between gap-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700"
+            >
+              <span>{erroCarga}</span>
+              <button
+                type="button"
+                onClick={recarregarReservas}
+                className="font-semibold underline cursor-pointer"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          )}
+
+          {!carregando && !erroCarga && (
+            <div className="overflow-x-auto mt-5">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-100/80 text-[10px] font-semibold tracking-[0.12em] uppercase text-slate-400">
+                    <th className="py-3 px-4 rounded-l-md">Espaço</th>
+                    <th className="py-3 px-4">Solicitante</th>
+                    <th className="py-3 px-4">Data e horário</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 rounded-r-md">Ação</th>
                   </tr>
-                </tbody>
-              ) : (
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {reservasFiltradas.map((reserva) => (
-                    <tr key={reserva.id} className="hover:bg-slate-50/50">
-                      <td className="py-4 px-4 align-top">
-                        <span className="font-semibold text-teal-dark block">
-                          {reserva.espaco}
-                        </span>
-                        {reserva.observacao && (
-                          <span className="text-[11px] text-slate-400 block mt-0.5">
-                            {reserva.observacao}
-                          </span>
-                        )}
-                      </td>
+                </thead>
 
-                      <td className="py-4 px-4 align-top text-slate-600">
-                        {reserva.solicitante}
-                      </td>
-
-                      <td className="py-4 px-4 align-top text-slate-600 whitespace-nowrap">
-                        {reserva.data} • {reserva.horario}
-                      </td>
-
-                      <td className="py-4 px-4 align-top whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
-                            reserva.status === 'Confirmada'
-                              ? 'text-emerald-700'
-                              : reserva.status === 'Pendente'
-                              ? 'text-amber-700'
-                              : 'text-rose-600'
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              reserva.status === 'Confirmada'
-                                ? 'bg-emerald-600'
-                                : reserva.status === 'Pendente'
-                                ? 'bg-amber-600'
-                                : 'bg-rose-600'
-                            }`}
-                          />
-                          {reserva.status}
-                        </span>
-                      </td>
-
-                      <td className="py-4 px-4 align-top whitespace-nowrap">
-                        <div className="flex items-center gap-3 text-[11px] font-medium">
-                          {reserva.status === 'Pendente' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleAtualizarStatus(reserva, 'Confirmada')
-                              }
-                              className="text-teal-primary hover:underline cursor-pointer"
-                            >
-                              Confirmar
-                            </button>
-                          )}
-
-                          {reserva.status !== 'Cancelada' ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleAtualizarStatus(reserva, 'Cancelada')
-                              }
-                              className="text-rose-600 hover:underline cursor-pointer"
-                            >
-                              Cancelar
-                            </button>
-                          ) : (
-                            <span className="text-slate-400">—</span>
-                          )}
-                        </div>
+                {reservasFiltradas.length === 0 ? (
+                  <tbody>
+                    <tr>
+                      <td
+                        colSpan={5}
+                        className="py-10 text-center text-xs text-slate-400"
+                      >
+                        Nenhuma reserva encontrada com os filtros atuais.
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              )}
-            </table>
-          </div>
+                  </tbody>
+                ) : (
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {reservasFiltradas.map((reserva) => {
+                      const estaProcessando = processandoId === reserva.id;
+
+                      return (
+                        <tr key={reserva.id} className="hover:bg-slate-50/50">
+                          <td className="py-4 px-4 align-top">
+                            <span className="font-semibold text-teal-dark block">
+                              {reserva.espaco}
+                            </span>
+                            {reserva.observacao && (
+                              <span className="text-[11px] text-slate-400 block mt-0.5">
+                                {reserva.observacao}
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="py-4 px-4 align-top text-slate-600">
+                            {reserva.solicitante}
+                          </td>
+
+                          <td className="py-4 px-4 align-top text-slate-600 whitespace-nowrap">
+                            {reserva.data} • {reserva.horario}
+                          </td>
+
+                          <td className="py-4 px-4 align-top whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                                reserva.status === 'Confirmada'
+                                  ? 'text-emerald-700'
+                                  : reserva.status === 'Pendente'
+                                    ? 'text-amber-700'
+                                    : 'text-rose-600'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  reserva.status === 'Confirmada'
+                                    ? 'bg-emerald-600'
+                                    : reserva.status === 'Pendente'
+                                      ? 'bg-amber-600'
+                                      : 'bg-rose-600'
+                                }`}
+                              />
+                              {reserva.status}
+                            </span>
+                          </td>
+
+                          <td className="py-4 px-4 align-top whitespace-nowrap">
+                            <div className="flex items-center gap-3 text-[11px] font-medium">
+                              {reserva.status === 'Pendente' && (
+                                <button
+                                  type="button"
+                                  disabled={estaProcessando}
+                                  onClick={() =>
+                                    handleAtualizarStatus(reserva, 'Confirmada')
+                                  }
+                                  className="text-teal-primary hover:underline disabled:opacity-50 cursor-pointer"
+                                >
+                                  Confirmar
+                                </button>
+                              )}
+
+                              {reserva.status !== 'Cancelada' ? (
+                                <button
+                                  type="button"
+                                  disabled={estaProcessando}
+                                  onClick={() =>
+                                    handleAtualizarStatus(reserva, 'Cancelada')
+                                  }
+                                  className="text-rose-600 hover:underline disabled:opacity-50 cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                )}
+              </table>
+            </div>
+          )}
         </section>
       </div>
 
@@ -374,6 +459,7 @@ export function ReservasColaborador() {
 
               <button
                 type="button"
+                disabled={salvando}
                 onClick={() => setModalAberto(false)}
                 aria-label="Fechar modal"
                 className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold flex items-center justify-center transition-colors cursor-pointer"
@@ -499,6 +585,7 @@ export function ReservasColaborador() {
               <div className="pt-2 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
+                  disabled={salvando}
                   onClick={() => setModalAberto(false)}
                   className="px-3.5 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 transition-colors cursor-pointer"
                 >
@@ -506,9 +593,10 @@ export function ReservasColaborador() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-md bg-teal-primary hover:bg-teal-hover text-white text-xs font-semibold transition-colors cursor-pointer"
+                  disabled={salvando}
+                  className="px-4 py-2 rounded-md bg-teal-primary hover:bg-teal-hover disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
                 >
-                  Confirmar reserva
+                  {salvando ? 'Salvando...' : 'Confirmar reserva'}
                 </button>
               </div>
             </form>
