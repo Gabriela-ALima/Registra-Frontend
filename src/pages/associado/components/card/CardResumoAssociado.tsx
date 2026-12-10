@@ -15,7 +15,11 @@ export function CardResumoAssociado({
   to,
   destaqueDetalhe = true,
 }: CardResumoAssociadoProps) {
-  const classesCard =
+  const classesCorDetalhe = destaqueDetalhe
+    ? 'text-teal-primary'
+    : 'text-slate-400';
+
+  const classesBase =
     'bg-white rounded-lg border border-slate-200/80 p-5 transition-colors block';
 
   const conteudo = (
@@ -24,11 +28,7 @@ export function CardResumoAssociado({
       <strong className="text-xl font-bold text-teal-dark block mt-2">
         {valor}
       </strong>
-      <span
-        className={`text-[11px] block mt-2 truncate ${
-          destaqueDetalhe ? 'text-teal-primary' : 'text-slate-400'
-        }`}
-      >
+      <span className={`text-[11px] block mt-2 truncate ${classesCorDetalhe}`}>
         {detalhe}
       </span>
     </>
@@ -36,11 +36,11 @@ export function CardResumoAssociado({
 
   if (to) {
     return (
-      <Link to={to} className={`${classesCard} hover:border-slate-300`}>
+      <Link to={to} className={`${classesBase} hover:border-slate-300`}>
         {conteudo}
       </Link>
     );
   }
 
-  return <div className={classesCard}>{conteudo}</div>;
+  return <div className={classesBase}>{conteudo}</div>;
 }

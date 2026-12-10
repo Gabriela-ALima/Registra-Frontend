@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   atualizarMeuCadastro,
   buscarMeuCadastro,
@@ -9,8 +9,13 @@ import type {
   Associado,
   DadosAtualizacaoAssociado,
 } from '../../tipos/associado';
+import {
+  formatarSituacao,
+  normalizarDataInput,
+} from '../../utils/formatadores';
+import { SecaoAssociado } from './components/card/SecaoAssociado';
+import { EstadoCarregamentoAssociado } from './components/estado/EstadoCarregamentoAssociado';
 import { CampoFormulario } from './components/formulario/CampoFormulario';
-import { FooterAssociado } from './components/footer/FooterAssocaido';
 import { NavbarAssociado } from './components/navbar/NavbarAssocaido';
 
 interface FormularioMeuCadastro {
@@ -26,6 +31,25 @@ interface FormularioMeuCadastro {
   cadastroConcluido: boolean;
 }
 
+type CampoEditavelChave =
+  | 'nomeCompleto'
+  | 'email'
+  | 'telefone'
+  | 'dataNascimento'
+  | 'endereco'
+  | 'cidade'
+  | 'estado';
+
+interface ConfigCampoCadastro {
+  id: string;
+  label: string;
+  chave: CampoEditavelChave | 'cpf' | 'situacao' | 'termo';
+  type?: string;
+  required?: boolean;
+  readOnly?: boolean;
+  placeholder?: string;
+}
+
 const ESTADO_INICIAL: FormularioMeuCadastro = {
   nomeCompleto: '',
   email: '',
@@ -39,9 +63,69 @@ const ESTADO_INICIAL: FormularioMeuCadastro = {
   cadastroConcluido: false,
 };
 
-function normalizarDataInput(data: string): string {
-  return data.slice(0, 10);
-}
+const CONFIG_CAMPOS: ConfigCampoCadastro[] = [
+  {
+    id: 'nome-completo',
+    label: 'Nome completo',
+    chave: 'nomeCompleto',
+    required: true,
+  },
+  {
+    id: 'email-cadastro',
+    label: 'E-mail',
+    chave: 'email',
+    type: 'email',
+    required: true,
+  },
+  {
+    id: 'telefone-cadastro',
+    label: 'Telefone',
+    chave: 'telefone',
+  },
+  {
+    id: 'data-nascimento-cadastro',
+    label: 'Data de nascimento (AAAA-MM-DD)',
+    chave: 'dataNascimento',
+    required: true,
+    placeholder: '1990-05-20',
+  },
+  {
+    id: 'cpf-cadastro',
+    label: 'CPF',
+    chave: 'cpf',
+    readOnly: true,
+  },
+  {
+    id: 'situacao-cadastro',
+    label: 'Situação',
+    chave: 'situacao',
+    readOnly: true,
+  },
+  {
+    id: 'endereco-cadastro',
+    label: 'Endereço',
+    chave: 'endereco',
+    required: true,
+  },
+  {
+    id: 'cidade-cadastro',
+    label: 'Cidade',
+    chave: 'cidade',
+    required: true,
+  },
+  {
+    id: 'estado-cadastro',
+    label: 'Estado (UF)',
+    chave: 'estado',
+    required: true,
+  },
+  {
+    id: 'termo-concluido-cadastro',
+    label: 'Aceite do termo',
+    chave: 'termo',
+    readOnly: true,
+  },
+];
 
 function mapearAssociadoParaFormulario(
   associado: Associado,
@@ -73,30 +157,27 @@ export function MeuCadastro() {
   const [salvoComSucesso, setSalvoComSucesso] = useState(false);
   const [erroSalvar, setErroSalvar] = useState<string | null>(null);
 
-  const valoresBase: FormularioMeuCadastro = associado
-    ? mapearAssociadoParaFormulario(associado)
-    : ESTADO_INICIAL;
+  const formData: FormularioMeuCadastro = useMemo(() => {
+    const base = associado
+      ? mapearAssociadoParaFormulario(associado)
+      : ESTADO_INICIAL;
+    return { ...base, ...rascunho };
+  }, [associado, rascunho]);
 
-  const formData: FormularioMeuCadastro = {
-    ...valoresBase,
-    ...rascunho,
-  };
+  function atualizarCampo(campo: CampoEditavelChave, valor: string) {
+    setRascunho((anterior) => ({ ...anterior, [campo]: valor }));
+    if (salvoComSucesso) setSalvoComSucesso(false);
+    if (erroSalvar) setErroSalvar(null);
+  }
 
-  function atualizarCampo(
-    campo: keyof FormularioMeuCadastro,
-    valor: string | boolean,
-  ) {
-    setRascunho((anterior) => ({
-      ...anterior,
-      [campo]: valor,
-    }));
-
-    if (salvoComSucesso) {
-      setSalvoComSucesso(false);
-    }
-
-    if (erroSalvar) {
-      setErroSalvar(null);
+  function obterValorCampo(chave: ConfigCampoCadastro['chave']): string {
+    switch (chave) {
+      case 'situacao':
+        return formatarSituacao(formData.situacao);
+      case 'termo':
+        return formData.cadastroConcluido ? 'Concluído' : 'Pendente';
+      default:
+        return formData[chave];
     }
   }
 
@@ -132,152 +213,78 @@ export function MeuCadastro() {
     }
   }
 
+  const bloquearEnvio =
+    salvando || carregandoCadastro || Boolean(erroCarregamento);
+  const exibirCampos = !carregandoCadastro && !erroCarregamento;
+
   return (
-    <div className="flex flex-col min-h-[calc(100vh-8rem)] justify-between">
-      <form onSubmit={lidarComSalvar}>
-        <NavbarAssociado
-          breadcrumb="Associação / Meu cadastro"
-          titulo="Meu cadastro"
-          subtitulo="Mantenha seus dados atualizados para facilitar o contato com a associação."
-          acao={
-            <>
-              {salvoComSucesso && (
-                <span className="text-xs font-medium text-teal-primary">
-                  Alterações salvas
-                </span>
-              )}
+    <form onSubmit={lidarComSalvar}>
+      <NavbarAssociado
+        breadcrumb="Associação / Meu cadastro"
+        titulo="Meu cadastro"
+        subtitulo="Mantenha seus dados atualizados para facilitar o contato com a associação."
+        acao={
+          <>
+            {salvoComSucesso && (
+              <span className="text-xs font-medium text-teal-primary">
+                Alterações salvas
+              </span>
+            )}
 
-              <button
-                type="submit"
-                disabled={
-                  salvando || carregandoCadastro || Boolean(erroCarregamento)
-                }
-                className="inline-flex items-center gap-2 bg-teal-primary hover:bg-teal-hover disabled:opacity-60 text-white text-xs font-semibold px-4 py-2.5 rounded-md transition-colors cursor-pointer"
-              >
-                <span aria-hidden="true">✓</span>
-                <span>{salvando ? 'Salvando...' : 'Salvar alterações'}</span>
-              </button>
-            </>
-          }
-        />
+            <button
+              type="submit"
+              disabled={bloquearEnvio}
+              className="inline-flex items-center gap-2 bg-teal-primary hover:bg-teal-hover disabled:opacity-60 text-white text-xs font-semibold px-4 py-2.5 rounded-md transition-colors cursor-pointer"
+            >
+              <span aria-hidden="true">✓</span>
+              <span>{salvando ? 'Salvando...' : 'Salvar alterações'}</span>
+            </button>
+          </>
+        }
+      />
 
-        <section className="bg-white rounded-lg border border-slate-200/80 p-6 sm:p-8 mt-7">
+      <EstadoCarregamentoAssociado
+        carregando={carregandoCadastro}
+        erro={erroCarregamento}
+        mensagemCarregando="Carregando cadastro..."
+        onTentarNovamente={recarregar}
+      />
+
+      {exibirCampos && (
+        <SecaoAssociado className="sm:p-8 mt-7">
           <h2 className="text-sm font-bold text-teal-dark mb-6">
             Dados pessoais
           </h2>
 
-          {carregandoCadastro && (
-            <p className="text-sm text-slate-600">Carregando cadastro...</p>
+          {erroSalvar && (
+            <p className="text-sm text-red-600 mb-5">{erroSalvar}</p>
           )}
 
-          {erroCarregamento && !carregandoCadastro && (
-            <div className="flex flex-col gap-3">
-              <p className="text-sm text-red-600">{erroCarregamento}</p>
-              <div>
-                <button
-                  type="button"
-                  onClick={recarregar}
-                  className="bg-teal-primary hover:bg-teal-hover text-white text-xs font-semibold px-4 py-2 rounded-md transition-colors cursor-pointer"
-                >
-                  Tentar novamente
-                </button>
-              </div>
-            </div>
-          )}
-
-          {!carregandoCadastro && !erroCarregamento && (
-            <>
-              {erroSalvar && (
-                <p className="text-sm text-red-600 mb-5">{erroSalvar}</p>
-              )}
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-5">
-                <CampoFormulario
-                  id="nome-completo"
-                  label="Nome completo"
-                  required
-                  value={formData.nomeCompleto}
-                  onChange={(valor) => atualizarCampo('nomeCompleto', valor)}
-                />
-
-                <CampoFormulario
-                  id="email-cadastro"
-                  label="E-mail"
-                  type="email"
-                  required
-                  value={formData.email}
-                  onChange={(valor) => atualizarCampo('email', valor)}
-                />
-
-                <CampoFormulario
-                  id="telefone-cadastro"
-                  label="Telefone"
-                  value={formData.telefone}
-                  onChange={(valor) => atualizarCampo('telefone', valor)}
-                />
-
-                <CampoFormulario
-                  id="data-nascimento-cadastro"
-                  label="Data de nascimento (AAAA-MM-DD)"
-                  required
-                  placeholder="1990-05-20"
-                  value={formData.dataNascimento}
-                  onChange={(valor) => atualizarCampo('dataNascimento', valor)}
-                />
-
-                <CampoFormulario
-                  id="cpf-cadastro"
-                  label="CPF"
-                  readOnly
-                  value={formData.cpf}
-                />
-
-                <CampoFormulario
-                  id="situacao-cadastro"
-                  label="Situação"
-                  readOnly
-                  value={formData.situacao}
-                />
-
-                <CampoFormulario
-                  id="endereco-cadastro"
-                  label="Endereço"
-                  required
-                  value={formData.endereco}
-                  onChange={(valor) => atualizarCampo('endereco', valor)}
-                />
-
-                <CampoFormulario
-                  id="cidade-cadastro"
-                  label="Cidade"
-                  required
-                  value={formData.cidade}
-                  onChange={(valor) => atualizarCampo('cidade', valor)}
-                />
-
-                <CampoFormulario
-                  id="estado-cadastro"
-                  label="Estado (UF)"
-                  required
-                  value={formData.estado}
-                  onChange={(valor) => atualizarCampo('estado', valor)}
-                />
-
-                <CampoFormulario
-                  id="termo-concluido-cadastro"
-                  label="Aceite do termo"
-                  readOnly
-                  value={
-                    formData.cadastroConcluido ? 'Concluído' : 'Pendente'
-                  }
-                />
-              </div>
-            </>
-          )}
-        </section>
-      </form>
-
-      <FooterAssociado />
-    </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-5">
+            {CONFIG_CAMPOS.map((campo) => (
+              <CampoFormulario
+                key={campo.id}
+                id={campo.id}
+                label={campo.label}
+                type={campo.type}
+                required={campo.required}
+                readOnly={campo.readOnly}
+                placeholder={campo.placeholder}
+                value={obterValorCampo(campo.chave)}
+                onChange={
+                  campo.readOnly
+                    ? undefined
+                    : (valor) =>
+                        atualizarCampo(
+                          campo.chave as CampoEditavelChave,
+                          valor,
+                        )
+                }
+              />
+            ))}
+          </div>
+        </SecaoAssociado>
+      )}
+    </form>
   );
 }
