@@ -4,54 +4,103 @@ import { CardResumoAssociado } from '../associado/components/card/CardResumoAsso
 import { FooterAssociado } from '../associado/components/footer/FooterAssocaido';
 import { ErroApi, requisitar } from '../../api/cliente';
 
-type StatusReservaColaborador = 'Confirmada' | 'Pendente' | 'Cancelada';
+type SituacaoReserva = 'PENDENTE' | 'CONFIRMADA' | 'CANCELADA';
 
-interface ReservaColaboradorItem {
-  id: string | number;
-  espaco: string;
-  solicitante: string;
-  data: string;
-  horario: string;
-  observacao?: string;
-  status: StatusReservaColaborador;
+interface ServicoApi {
+  id: number;
+  nome: string;
+  descricao?: string | null;
+  local?: string | null;
+  capacidade?: number | null;
+  ativo?: boolean;
 }
 
-const ESPACOS_DISPONIVEIS = [
-  'Quadra poliesportiva',
-  'Quiosque com churrasqueira',
-  'Auditório Principal',
-  'Sala Multiuso 2',
-];
+interface AssociadoVinculado {
+  id?: number;
+  nomeCompleto?: string;
+  nome?: string;
+}
 
-const HORARIOS_DISPONIVEIS = [
-  '08:00',
-  '10:00',
-  '14:00',
-  '16:00',
-  '18:00',
-  '20:00',
-];
+interface ReservaEntidadeApi {
+  id: number;
+  servico?: ServicoApi | null;
+  servicoId?: number;
+  associado?: AssociadoVinculado | null;
+  associadoId?: number;
+  dataReserva: string;
+  horario: string;
+  observacao: string | null;
+  situacao: SituacaoReserva;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+function normalizarDataIso(valor?: string): string {
+  if (!valor) return '';
+  return valor.slice(0, 10);
+}
+
+function formatarDataBr(valor?: string): string {
+  const limpa = normalizarDataIso(valor);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(limpa)) {
+    const [ano, mes, dia] = limpa.split('-');
+    return `${dia}/${mes}/${ano}`;
+  }
+  return valor || '—';
+}
+
+function rotuloSituacao(situacao: SituacaoReserva): string {
+  switch (situacao) {
+    case 'CONFIRMADA':
+      return 'Confirmada';
+    case 'CANCELADA':
+      return 'Cancelada';
+    default:
+      return 'Pendente';
+  }
+}
+
+function obterNomeSolicitante(reserva: ReservaEntidadeApi): string {
+  if (reserva.associado?.nomeCompleto) return reserva.associado.nomeCompleto;
+  if (reserva.associado?.nome) return reserva.associado.nome;
+  if (reserva.associadoId) return `Associado #${reserva.associadoId}`;
+  return 'Associado não informado';
+}
+
+function obterServicoInfo(
+  reserva: ReservaEntidadeApi,
+  servicos: ServicoApi[],
+): ServicoApi | { id?: number; nome: string; local?: string | null; capacidade?: number | null; descricao?: string | null; ativo?: boolean } {
+  if (reserva.servico) {
+    return reserva.servico;
+  }
+  if (reserva.servicoId !== undefined) {
+    const encontrado = servicos.find((s) => s.id === reserva.servicoId);
+    if (encontrado) return encontrado;
+    return { id: reserva.servicoId, nome: `Serviço #${reserva.servicoId}` };
+  }
+  return { nome: 'Espaço / Serviço' };
+}
 
 export function ReservasColaborador() {
-  const [reservas, setReservas] = useState<ReservaColaboradorItem[]>([]);
+  const [reservas, setReservas] = useState<ReservaEntidadeApi[]>([]);
+  const [servicos, setServicos] = useState<ServicoApi[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
-  const [salvando, setSalvando] = useState(false);
-  const [processandoId, setProcessandoId] = useState<string | number | null>(
-    null,
-  );
+  const [processandoId, setProcessandoId] = useState<number | null>(null);
 
   const [busca, setBusca] = useState('');
-  const [filtroStatus, setFiltroStatus] = useState<
-    'Todos' | StatusReservaColaborador
-  >('Todos');
+  const [filtroStatus, setFiltroStatus] = useState<'Todos' | SituacaoReserva>(
+    'Todos',
+  );
 
   const [modalAberto, setModalAberto] = useState(false);
-  const [espaco, setEspaco] = useState(ESPACOS_DISPONIVEIS[0]);
-  const [solicitante, setSolicitante] = useState('');
-  const [data, setData] = useState('');
-  const [horario, setHorario] = useState(HORARIOS_DISPONIVEIS[0]);
-  const [observacao, setObservacao] = useState('');
+  const [nome, setNome] = useState('');
+  const [descricao, setDescricao] = useState('');
+  const [local, setLocal] = useState('');
+  const [capacidade, setCapacidade] = useState('');
+  const [ativo, setAtivo] = useState(true);
+  const [salvandoServico, setSalvandoServico] = useState(false);
   const [erroForm, setErroForm] = useState<string | null>(null);
   const [popupMensagem, setPopupMensagem] = useState<string | null>(null);
 
@@ -62,12 +111,16 @@ export function ReservasColaborador() {
     }, 3200);
   }
 
-  const recarregarReservas = useCallback(async () => {
+  const carregarDados = useCallback(async () => {
     setCarregando(true);
     setErroCarga(null);
     try {
-      const lista = await requisitar<ReservaColaboradorItem[]>('/reservas');
-      setReservas(lista);
+      const [listaReservas, listaServicos] = await Promise.all([
+        requisitar<ReservaEntidadeApi[]>('/reservas'),
+        requisitar<ServicoApi[]>('/servicos').catch(() => [] as ServicoApi[]),
+      ]);
+      setReservas(listaReservas);
+      setServicos(listaServicos);
     } catch (excecao) {
       setErroCarga(
         excecao instanceof ErroApi
@@ -80,23 +133,29 @@ export function ReservasColaborador() {
   }, []);
 
   useEffect(() => {
-    let ativo = true;
+    let ativoEfeito = true;
 
     async function buscarInicial() {
       try {
-        const lista = await requisitar<ReservaColaboradorItem[]>('/reservas');
-        if (!ativo) return;
-        setReservas(lista);
+        const [listaReservas, listaServicos] = await Promise.all([
+          requisitar<ReservaEntidadeApi[]>('/reservas'),
+          requisitar<ServicoApi[]>('/servicos').catch(
+            () => [] as ServicoApi[],
+          ),
+        ]);
+        if (!ativoEfeito) return;
+        setReservas(listaReservas);
+        setServicos(listaServicos);
         setErroCarga(null);
       } catch (excecao) {
-        if (!ativo) return;
+        if (!ativoEfeito) return;
         setErroCarga(
           excecao instanceof ErroApi
             ? excecao.mensagens.join(' ')
             : 'Não foi possível carregar as reservas.',
         );
       } finally {
-        if (ativo) {
+        if (ativoEfeito) {
           setCarregando(false);
         }
       }
@@ -105,99 +164,134 @@ export function ReservasColaborador() {
     void buscarInicial();
 
     return () => {
-      ativo = false;
+      ativoEfeito = false;
     };
   }, []);
 
-  function abrirModalNovaReserva() {
-    setEspaco(ESPACOS_DISPONIVEIS[0]);
-    setSolicitante('');
-    setData('');
-    setHorario(HORARIOS_DISPONIVEIS[0]);
-    setObservacao('');
+  function abrirModalNovoServico() {
+    setNome('');
+    setDescricao('');
+    setLocal('');
+    setCapacidade('');
+    setAtivo(true);
     setErroForm(null);
     setModalAberto(true);
   }
 
-  async function handleCriarReserva(e: React.FormEvent) {
+  async function handleCriarServico(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!solicitante.trim() || !data.trim()) {
-      setErroForm('Informe o solicitante e a data da reserva.');
+    const nomeLimpo = nome.trim();
+    if (!nomeLimpo) {
+      setErroForm('O nome do espaço/serviço é obrigatório.');
       return;
     }
 
-    const conflito = reservas.some(
-      (r) =>
-        r.espaco === espaco &&
-        r.data === data.trim() &&
-        r.horario === horario &&
-        r.status !== 'Cancelada',
-    );
-
-    if (conflito) {
-      setErroForm(
-        'Já existe uma reserva ativa para este espaço, data e horário.',
-      );
+    if (nomeLimpo.length > 150) {
+      setErroForm('O nome deve ter no máximo 150 caracteres.');
       return;
     }
 
-    setSalvando(true);
+    const descricaoLimpa = descricao.trim();
+    if (descricaoLimpa.length > 500) {
+      setErroForm('A descrição deve ter no máximo 500 caracteres.');
+      return;
+    }
+
+    const localLimpo = local.trim();
+    if (localLimpo.length > 150) {
+      setErroForm('O local deve ter no máximo 150 caracteres.');
+      return;
+    }
+
+    let capacidadeNum: number | null | undefined = undefined;
+    if (capacidade.trim()) {
+      const parsed = Number(capacidade.trim());
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        setErroForm('A capacidade deve ser um número inteiro de pelo menos 1.');
+        return;
+      }
+      capacidadeNum = parsed;
+    }
+
+    setSalvandoServico(true);
     setErroForm(null);
 
     try {
-      const criada = await requisitar<ReservaColaboradorItem>('/reservas', {
+      const criado = await requisitar<ServicoApi>('/servicos', {
         metodo: 'POST',
         corpo: {
-          espaco,
-          solicitante: solicitante.trim(),
-          data: data.trim(),
-          horario,
-          observacao: observacao.trim() || undefined,
-          status: 'Confirmada',
+          nome: nomeLimpo,
+          descricao: descricaoLimpa || null,
+          local: localLimpo || null,
+          capacidade: capacidadeNum ?? null,
+          ativo,
         },
       });
 
-      setReservas((anterior) => [criada, ...anterior]);
+      setServicos((anterior) => [criado, ...anterior]);
       setModalAberto(false);
-      mostrarPopup(
-        `Reserva criada: ${criada.espaco} em ${criada.data} às ${criada.horario}.`,
-      );
+      mostrarPopup(`Espaço/serviço "${criado.nome}" cadastrado.`);
     } catch (excecao) {
       setErroForm(
         excecao instanceof ErroApi
           ? excecao.mensagens.join(' ')
-          : 'Não foi possível criar a reserva.',
+          : 'Não foi possível cadastrar o espaço/serviço.',
       );
     } finally {
-      setSalvando(false);
+      setSalvandoServico(false);
     }
   }
 
-  async function handleAtualizarStatus(
-    reserva: ReservaColaboradorItem,
-    novoStatus: StatusReservaColaborador,
-  ) {
+  async function handleConfirmarReserva(reserva: ReservaEntidadeApi) {
     setProcessandoId(reserva.id);
     try {
-      const atualizada = await requisitar<ReservaColaboradorItem>(
-        `/reservas/${reserva.id}`,
+      const atualizada = await requisitar<ReservaEntidadeApi>(
+        `/reservas/${reserva.id}/confirmar`,
         {
           metodo: 'PATCH',
-          corpo: { status: novoStatus },
         },
       );
       setReservas((anterior) =>
-        anterior.map((r) => (r.id === reserva.id ? atualizada : r)),
+        anterior.map((r) =>
+          r.id === reserva.id
+            ? { ...r, ...atualizada, situacao: 'CONFIRMADA' }
+            : r,
+        ),
       );
       mostrarPopup(
-        `Reserva de ${atualizada.solicitante} (${atualizada.espaco}) marcada como ${atualizada.status.toLowerCase()}.`,
+        `Reserva de ${obterNomeSolicitante(reserva)} confirmada.`,
       );
     } catch (excecao) {
       mostrarPopup(
         excecao instanceof ErroApi
           ? excecao.mensagens.join(' ')
-          : 'Não foi possível atualizar a reserva.',
+          : 'Não foi possível confirmar a reserva.',
+      );
+    } finally {
+      setProcessandoId(null);
+    }
+  }
+
+  async function handleCancelarReserva(reserva: ReservaEntidadeApi) {
+    setProcessandoId(reserva.id);
+    try {
+      await requisitar<void>(`/reservas/${reserva.id}`, {
+        metodo: 'DELETE',
+      });
+      setReservas((anterior) =>
+        anterior.map((r) =>
+          r.id === reserva.id ? { ...r, situacao: 'CANCELADA' } : r,
+        ),
+      );
+      mostrarPopup(
+        `Reserva de ${obterNomeSolicitante(reserva)} cancelada.`,
+      );
+    } catch (excecao) {
+      mostrarPopup(
+        excecao instanceof ErroApi
+          ? excecao.mensagens.join(' ')
+          : 'Não foi possível cancelar a reserva.',
       );
     } finally {
       setProcessandoId(null);
@@ -209,21 +303,30 @@ export function ReservasColaborador() {
 
     return reservas.filter((item) => {
       const bateStatus =
-        filtroStatus === 'Todos' || item.status === filtroStatus;
+        filtroStatus === 'Todos' || item.situacao === filtroStatus;
+      const nomeSol = obterNomeSolicitante(item).toLowerCase();
+      const srv = obterServicoInfo(item, servicos);
+      const dataBr = formatarDataBr(item.dataReserva);
+      const dataIso = normalizarDataIso(item.dataReserva);
+
       const bateBusca =
         !termo ||
-        item.espaco.toLowerCase().includes(termo) ||
-        item.solicitante.toLowerCase().includes(termo) ||
-        item.data.includes(termo);
+        nomeSol.includes(termo) ||
+        srv.nome.toLowerCase().includes(termo) ||
+        (srv.local ?? '').toLowerCase().includes(termo) ||
+        dataBr.includes(termo) ||
+        dataIso.includes(termo);
 
       return bateStatus && bateBusca;
     });
-  }, [reservas, busca, filtroStatus]);
+  }, [reservas, servicos, busca, filtroStatus]);
 
   const totalConfirmadas = reservas.filter(
-    (r) => r.status === 'Confirmada',
+    (r) => r.situacao === 'CONFIRMADA',
   ).length;
-  const totalPendentes = reservas.filter((r) => r.status === 'Pendente').length;
+  const totalPendentes = reservas.filter(
+    (r) => r.situacao === 'PENDENTE',
+  ).length;
 
   return (
     <div className="flex flex-col min-h-[calc(100vh-8rem)] justify-between">
@@ -231,14 +334,14 @@ export function ReservasColaborador() {
         <NavbarAssociado
           breadcrumb="Associação Exemplo / Reservas"
           titulo="Controle de reservas"
-          subtitulo="Crie agendamentos internos, gerencie solicitações de espaços e acompanhe a ocupação."
+          subtitulo="Gerencie solicitações de reservas, cadastre novos espaços ou serviços e acompanhe a ocupação."
           acao={
             <button
               type="button"
-              onClick={abrirModalNovaReserva}
+              onClick={abrirModalNovoServico}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-teal-primary hover:bg-teal-hover text-white text-xs font-semibold transition-colors cursor-pointer"
             >
-              <span>+ Nova reserva</span>
+              <span>+ Novo espaço / serviço</span>
             </button>
           }
         />
@@ -255,9 +358,9 @@ export function ReservasColaborador() {
             detalhe="Pedidos de associados"
           />
           <CardResumoAssociado
-            rotulo="Espaços disponíveis"
-            valor={ESPACOS_DISPONIVEIS.length}
-            detalhe="Ambientes cadastrados"
+            rotulo="Espaços e serviços"
+            valor={servicos.length}
+            detalhe="Cadastrados no sistema"
           />
         </section>
 
@@ -266,7 +369,7 @@ export function ReservasColaborador() {
             type="text"
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar por espaço, associado ou data"
+            placeholder="Buscar por espaço, local, solicitante ou data"
             aria-label="Buscar reserva"
             className="flex-1 h-10 px-4 rounded-md border border-slate-200 bg-white text-xs text-teal-dark placeholder:text-slate-400 focus:outline-none focus:border-teal-primary"
           />
@@ -274,23 +377,21 @@ export function ReservasColaborador() {
           <select
             value={filtroStatus}
             onChange={(e) =>
-              setFiltroStatus(
-                e.target.value as 'Todos' | StatusReservaColaborador,
-              )
+              setFiltroStatus(e.target.value as 'Todos' | SituacaoReserva)
             }
-            aria-label="Filtrar por status"
+            aria-label="Filtrar por situação"
             className="h-10 px-3.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-teal-dark focus:outline-none focus:border-teal-primary sm:w-36 cursor-pointer"
           >
             <option value="Todos">Todos</option>
-            <option value="Confirmada">Confirmada</option>
-            <option value="Pendente">Pendente</option>
-            <option value="Cancelada">Cancelada</option>
+            <option value="CONFIRMADA">Confirmada</option>
+            <option value="PENDENTE">Pendente</option>
+            <option value="CANCELADA">Cancelada</option>
           </select>
         </section>
 
         <section className="bg-white rounded-lg border border-slate-200/80 p-6">
           <h2 className="text-base font-bold text-teal-dark">
-            Agenda de espaços
+            Agenda de reservas
           </h2>
           <p className="text-[11px] text-slate-400 mt-0.5">
             {reservasFiltradas.length}{' '}
@@ -313,7 +414,7 @@ export function ReservasColaborador() {
               <span>{erroCarga}</span>
               <button
                 type="button"
-                onClick={recarregarReservas}
+                onClick={carregarDados}
                 className="font-semibold underline cursor-pointer"
               >
                 Tentar novamente
@@ -326,10 +427,10 @@ export function ReservasColaborador() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-100/80 text-[10px] font-semibold tracking-[0.12em] uppercase text-slate-400">
-                    <th className="py-3 px-4 rounded-l-md">Espaço</th>
+                    <th className="py-3 px-4 rounded-l-md">Espaço / Serviço</th>
                     <th className="py-3 px-4">Solicitante</th>
                     <th className="py-3 px-4">Data e horário</th>
-                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Situação</th>
                     <th className="py-3 px-4 rounded-r-md">Ação</th>
                   </tr>
                 </thead>
@@ -349,13 +450,26 @@ export function ReservasColaborador() {
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {reservasFiltradas.map((reserva) => {
                       const estaProcessando = processandoId === reserva.id;
+                      const srv = obterServicoInfo(reserva, servicos);
 
                       return (
                         <tr key={reserva.id} className="hover:bg-slate-50/50">
                           <td className="py-4 px-4 align-top">
                             <span className="font-semibold text-teal-dark block">
-                              {reserva.espaco}
+                              {srv.nome}
                             </span>
+                            {(srv.local || srv.capacidade) && (
+                              <span className="text-[11px] text-slate-500 block mt-0.5">
+                                {[
+                                  srv.local,
+                                  srv.capacidade
+                                    ? `Capacidade: ${srv.capacidade}`
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' • ')}
+                              </span>
+                            )}
                             {reserva.observacao && (
                               <span className="text-[11px] text-slate-400 block mt-0.5">
                                 {reserva.observacao}
@@ -364,58 +478,55 @@ export function ReservasColaborador() {
                           </td>
 
                           <td className="py-4 px-4 align-top text-slate-600">
-                            {reserva.solicitante}
+                            {obterNomeSolicitante(reserva)}
                           </td>
 
                           <td className="py-4 px-4 align-top text-slate-600 whitespace-nowrap">
-                            {reserva.data} • {reserva.horario}
+                            {formatarDataBr(reserva.dataReserva)} •{' '}
+                            {reserva.horario}
                           </td>
 
                           <td className="py-4 px-4 align-top whitespace-nowrap">
                             <span
                               className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
-                                reserva.status === 'Confirmada'
+                                reserva.situacao === 'CONFIRMADA'
                                   ? 'text-emerald-700'
-                                  : reserva.status === 'Pendente'
+                                  : reserva.situacao === 'PENDENTE'
                                     ? 'text-amber-700'
                                     : 'text-rose-600'
                               }`}
                             >
                               <span
                                 className={`w-1.5 h-1.5 rounded-full ${
-                                  reserva.status === 'Confirmada'
+                                  reserva.situacao === 'CONFIRMADA'
                                     ? 'bg-emerald-600'
-                                    : reserva.status === 'Pendente'
+                                    : reserva.situacao === 'PENDENTE'
                                       ? 'bg-amber-600'
                                       : 'bg-rose-600'
                                 }`}
                               />
-                              {reserva.status}
+                              {rotuloSituacao(reserva.situacao)}
                             </span>
                           </td>
 
                           <td className="py-4 px-4 align-top whitespace-nowrap">
                             <div className="flex items-center gap-3 text-[11px] font-medium">
-                              {reserva.status === 'Pendente' && (
+                              {reserva.situacao === 'PENDENTE' && (
                                 <button
                                   type="button"
                                   disabled={estaProcessando}
-                                  onClick={() =>
-                                    handleAtualizarStatus(reserva, 'Confirmada')
-                                  }
+                                  onClick={() => handleConfirmarReserva(reserva)}
                                   className="text-teal-primary hover:underline disabled:opacity-50 cursor-pointer"
                                 >
                                   Confirmar
                                 </button>
                               )}
 
-                              {reserva.status !== 'Cancelada' ? (
+                              {reserva.situacao !== 'CANCELADA' ? (
                                 <button
                                   type="button"
                                   disabled={estaProcessando}
-                                  onClick={() =>
-                                    handleAtualizarStatus(reserva, 'Cancelada')
-                                  }
+                                  onClick={() => handleCancelarReserva(reserva)}
                                   className="text-rose-600 hover:underline disabled:opacity-50 cursor-pointer"
                                 >
                                   Cancelar
@@ -441,25 +552,25 @@ export function ReservasColaborador() {
           className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="titulo-modal-nova-reserva"
+          aria-labelledby="titulo-modal-novo-servico"
         >
           <div className="bg-white rounded-lg border border-slate-200 max-w-md w-full p-6">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <span className="text-[10px] font-semibold tracking-[0.16em] uppercase text-slate-400 block">
-                  Associação Exemplo / Reservas
+                  Associação Exemplo / Serviços
                 </span>
                 <h2
-                  id="titulo-modal-nova-reserva"
+                  id="titulo-modal-novo-servico"
                   className="text-base font-bold text-teal-dark mt-1"
                 >
-                  Nova reserva
+                  Novo espaço ou serviço
                 </h2>
               </div>
 
               <button
                 type="button"
-                disabled={salvando}
+                disabled={salvandoServico}
                 onClick={() => setModalAberto(false)}
                 aria-label="Fechar modal"
                 className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold flex items-center justify-center transition-colors cursor-pointer"
@@ -468,47 +579,45 @@ export function ReservasColaborador() {
               </button>
             </div>
 
-            <form onSubmit={handleCriarReserva} className="mt-5 space-y-3.5">
+            <form onSubmit={handleCriarServico} className="mt-5 space-y-3.5">
               <div>
                 <label
-                  htmlFor="espaco-reserva"
+                  htmlFor="nome-servico"
                   className="block text-[11px] font-semibold text-teal-dark mb-1"
                 >
-                  Espaço
+                  Nome
                 </label>
-                <select
-                  id="espaco-reserva"
-                  value={espaco}
+                <input
+                  id="nome-servico"
+                  type="text"
+                  maxLength={150}
+                  value={nome}
                   onChange={(e) => {
-                    setEspaco(e.target.value);
+                    setNome(e.target.value);
                     if (erroForm) setErroForm(null);
                   }}
-                  className="w-full h-9 px-3 rounded-md border border-slate-200 bg-white text-xs text-teal-dark focus:outline-none focus:border-teal-primary cursor-pointer"
-                >
-                  {ESPACOS_DISPONIVEIS.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Ex.: Quadra de esportes"
+                  className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
+                />
               </div>
 
               <div>
                 <label
-                  htmlFor="solicitante-reserva"
+                  htmlFor="descricao-servico"
                   className="block text-[11px] font-semibold text-teal-dark mb-1"
                 >
-                  Associado ou responsável
+                  Descrição (opcional)
                 </label>
                 <input
-                  id="solicitante-reserva"
+                  id="descricao-servico"
                   type="text"
-                  value={solicitante}
+                  maxLength={500}
+                  value={descricao}
                   onChange={(e) => {
-                    setSolicitante(e.target.value);
+                    setDescricao(e.target.value);
                     if (erroForm) setErroForm(null);
                   }}
-                  placeholder="Ex.: Mariana Costa ou Uso Interno"
+                  placeholder="Ex.: Quadra poliesportiva coberta"
                   className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
                 />
               </div>
@@ -516,65 +625,56 @@ export function ReservasColaborador() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label
-                    htmlFor="data-reserva"
+                    htmlFor="local-servico"
                     className="block text-[11px] font-semibold text-teal-dark mb-1"
                   >
-                    Data
+                    Local (opcional)
                   </label>
                   <input
-                    id="data-reserva"
+                    id="local-servico"
                     type="text"
-                    value={data}
+                    maxLength={150}
+                    value={local}
                     onChange={(e) => {
-                      setData(e.target.value);
+                      setLocal(e.target.value);
                       if (erroForm) setErroForm(null);
                     }}
-                    placeholder="DD/MM/AAAA"
+                    placeholder="Ex.: Área externa"
                     className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
                   />
                 </div>
 
                 <div>
                   <label
-                    htmlFor="horario-reserva"
+                    htmlFor="capacidade-servico"
                     className="block text-[11px] font-semibold text-teal-dark mb-1"
                   >
-                    Horário
+                    Capacidade (opcional)
                   </label>
-                  <select
-                    id="horario-reserva"
-                    value={horario}
+                  <input
+                    id="capacidade-servico"
+                    type="number"
+                    min={1}
+                    value={capacidade}
                     onChange={(e) => {
-                      setHorario(e.target.value);
+                      setCapacidade(e.target.value);
                       if (erroForm) setErroForm(null);
                     }}
-                    className="w-full h-9 px-3 rounded-md border border-slate-200 bg-white text-xs text-teal-dark focus:outline-none focus:border-teal-primary cursor-pointer"
-                  >
-                    {HORARIOS_DISPONIVEIS.map((h) => (
-                      <option key={h} value={h}>
-                        {h}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="Ex.: 20"
+                    className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
+                  />
                 </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="obs-reserva"
-                  className="block text-[11px] font-semibold text-teal-dark mb-1"
-                >
-                  Observação (opcional)
-                </label>
+              <label className="inline-flex items-center gap-2 text-xs text-teal-dark cursor-pointer pt-0.5">
                 <input
-                  id="obs-reserva"
-                  type="text"
-                  value={observacao}
-                  onChange={(e) => setObservacao(e.target.value)}
-                  placeholder="Ex.: Finalidade ou observação interna"
-                  className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
+                  type="checkbox"
+                  checked={ativo}
+                  onChange={(e) => setAtivo(e.target.checked)}
+                  className="rounded border-slate-300 text-teal-primary focus:ring-teal-primary"
                 />
-              </div>
+                <span>Serviço ativo para reservas</span>
+              </label>
 
               {erroForm && (
                 <p className="text-[11px] font-medium text-rose-600">
@@ -585,7 +685,7 @@ export function ReservasColaborador() {
               <div className="pt-2 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
-                  disabled={salvando}
+                  disabled={salvandoServico}
                   onClick={() => setModalAberto(false)}
                   className="px-3.5 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 transition-colors cursor-pointer"
                 >
@@ -593,10 +693,10 @@ export function ReservasColaborador() {
                 </button>
                 <button
                   type="submit"
-                  disabled={salvando}
+                  disabled={salvandoServico}
                   className="px-4 py-2 rounded-md bg-teal-primary hover:bg-teal-hover disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
                 >
-                  {salvando ? 'Salvando...' : 'Confirmar reserva'}
+                  {salvandoServico ? 'Salvando...' : 'Cadastrar serviço'}
                 </button>
               </div>
             </form>

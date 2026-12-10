@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { NavbarAssociado } from '../associado/components/navbar/NavbarAssocaido';
 import { CardResumoAssociado } from '../associado/components/card/CardResumoAssociado';
 import { FooterAssociado } from '../associado/components/footer/FooterAssocaido';
-import { ErroApi, requisitar } from '../../api/cliente';
+import {
+  ErroApi,
+  EVENTO_SESSAO_EXPIRADA,
+  lerToken,
+  removerToken,
+  requisitar,
+} from '../../api/cliente';
 
 type SituacaoMensalidade = 'PAGO' | 'PENDENTE' | 'ATRASADO';
 type FiltroMensalidade = 'Todos' | SituacaoMensalidade;
@@ -22,6 +28,36 @@ interface MensalidadeApi {
   dataPagamento?: string | null;
   valor: number | string;
   situacao: SituacaoMensalidade;
+  pagamentoInformado?: boolean;
+  avisouPagamento?: boolean;
+  comprovanteInformado?: boolean;
+}
+
+function resolverUrlBaseApi(): string {
+  const envUrl = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
+  if (envUrl) {
+    return envUrl.replace(/\/+$/, '');
+  }
+  return 'http://localhost:4000';
+}
+
+function obterAnoAtual(): number {
+  return new Date().getFullYear();
+}
+
+function obterHojeLocalIso(): string {
+  const agora = new Date();
+  const ano = agora.getFullYear();
+  const mes = String(agora.getMonth() + 1).padStart(2, '0');
+  const dia = String(agora.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+}
+
+function obterMesReferenciaAtual(): string {
+  const agora = new Date();
+  const ano = agora.getFullYear();
+  const mes = String(agora.getMonth() + 1).padStart(2, '0');
+  return `${ano}-${mes}`;
 }
 
 function formatarMoeda(valor: number): string {
@@ -64,11 +100,26 @@ function rotuloSituacao(situacao: SituacaoMensalidade): string {
   }
 }
 
-function obterNomeAssociado(item: MensalidadeApi): string {
+function associadoInformouPagamento(item: MensalidadeApi): boolean {
+  return Boolean(
+    item.pagamentoInformado ||
+      item.avisouPagamento ||
+      item.comprovanteInformado,
+  );
+}
+
+function obterNomeAssociado(
+  item: MensalidadeApi,
+  associados: AssociadoResumoMensalidade[],
+): string {
   if (item.associado?.nomeCompleto) {
     return item.associado.nomeCompleto;
   }
   if (item.associadoId) {
+    const encontrado = associados.find((a) => a.id === item.associadoId);
+    if (encontrado) {
+      return encontrado.nomeCompleto;
+    }
     return `Associado #${item.associadoId}`;
   }
   return 'Associado';
@@ -76,6 +127,9 @@ function obterNomeAssociado(item: MensalidadeApi): string {
 
 export function PagamentosColaborador() {
   const [mensalidades, setMensalidades] = useState<MensalidadeApi[]>([]);
+  const [associados, setAssociados] = useState<AssociadoResumoMensalidade[]>(
+    [],
+  );
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
@@ -84,10 +138,15 @@ export function PagamentosColaborador() {
   const [busca, setBusca] = useState('');
   const [filtroStatus, setFiltroStatus] = useState<FiltroMensalidade>('Todos');
 
+  const anoAtual = obterAnoAtual();
+  const minMesReferencia = `${anoAtual}-01`;
+  const minDataVencimento = `${anoAtual}-01-01`;
+
   const [modalAberto, setModalAberto] = useState(false);
-  const [associadoIdInput, setAssociadoIdInput] = useState('');
-  const [mesReferencia, setMesReferencia] = useState('2026-12');
-  const [dataVencimento, setDataVencimento] = useState('');
+  const [buscaAssociadoModal, setBuscaAssociadoModal] = useState('');
+  const [associadoIdSelecionado, setAssociadoIdSelecionado] = useState('');
+  const [mesReferencia, setMesReferencia] = useState(obterMesReferenciaAtual);
+  const [dataVencimento, setDataVencimento] = useState(obterHojeLocalIso);
   const [valor, setValor] = useState('85,00');
   const [erroForm, setErroForm] = useState<string | null>(null);
   const [popupMensagem, setPopupMensagem] = useState<string | null>(null);
@@ -96,15 +155,26 @@ export function PagamentosColaborador() {
     setPopupMensagem(mensagem);
     window.setTimeout(() => {
       setPopupMensagem((atual) => (atual === mensagem ? null : atual));
-    }, 3200);
+    }, 3500);
   }
 
   const recarregarMensalidades = useCallback(async () => {
     setCarregando(true);
     setErroCarga(null);
     try {
-      const lista = await requisitar<MensalidadeApi[]>('/mensalidades');
-      setMensalidades(lista);
+      const [listaMensalidades, listaAssociados] = await Promise.all([
+        requisitar<MensalidadeApi[]>('/mensalidades'),
+        requisitar<AssociadoResumoMensalidade[]>('/associados').catch(
+          () => [] as AssociadoResumoMensalidade[],
+        ),
+      ]);
+      setMensalidades(listaMensalidades);
+      setAssociados(listaAssociados);
+      if (listaAssociados.length > 0) {
+        setAssociadoIdSelecionado(
+          (atual) => atual || String(listaAssociados[0].id),
+        );
+      }
     } catch (excecao) {
       setErroCarga(
         excecao instanceof ErroApi
@@ -121,10 +191,21 @@ export function PagamentosColaborador() {
 
     async function buscarInicial() {
       try {
-        const lista = await requisitar<MensalidadeApi[]>('/mensalidades');
+        const [listaMensalidades, listaAssociados] = await Promise.all([
+          requisitar<MensalidadeApi[]>('/mensalidades'),
+          requisitar<AssociadoResumoMensalidade[]>('/associados').catch(
+            () => [] as AssociadoResumoMensalidade[],
+          ),
+        ]);
         if (!ativo) return;
-        setMensalidades(lista);
+        setMensalidades(listaMensalidades);
+        setAssociados(listaAssociados);
         setErroCarga(null);
+        if (listaAssociados.length > 0) {
+          setAssociadoIdSelecionado(
+            (atual) => atual || String(listaAssociados[0].id),
+          );
+        }
       } catch (excecao) {
         if (!ativo) return;
         setErroCarga(
@@ -146,10 +227,23 @@ export function PagamentosColaborador() {
     };
   }, []);
 
+  const associadosFiltradosModal = useMemo(() => {
+    const termo = buscaAssociadoModal.trim().toLowerCase();
+    if (!termo) return associados;
+    return associados.filter(
+      (a) =>
+        a.nomeCompleto.toLowerCase().includes(termo) ||
+        (a.cpf ?? '').toLowerCase().includes(termo),
+    );
+  }, [associados, buscaAssociadoModal]);
+
   function abrirModalNovaCobranca() {
-    setAssociadoIdInput('');
-    setMesReferencia('2026-12');
-    setDataVencimento('');
+    setBuscaAssociadoModal('');
+    setAssociadoIdSelecionado(
+      associados.length > 0 ? String(associados[0].id) : '',
+    );
+    setMesReferencia(obterMesReferenciaAtual());
+    setDataVencimento(obterHojeLocalIso());
     setValor('85,00');
     setErroForm(null);
     setModalAberto(true);
@@ -158,14 +252,44 @@ export function PagamentosColaborador() {
   async function handleCriarCobranca(e: React.FormEvent) {
     e.preventDefault();
 
-    const idAssociado = Number(associadoIdInput.trim());
+    const idAssociado = Number(associadoIdSelecionado);
     if (!Number.isInteger(idAssociado) || idAssociado <= 0) {
-      setErroForm('Informe um ID de associado válido.');
+      setErroForm('Selecione o associado pelo nome.');
       return;
     }
 
-    if (!mesReferencia.trim() || !dataVencimento.trim()) {
-      setErroForm('Preencha o mês de referência e a data de vencimento.');
+    const anoVigente = obterAnoAtual();
+    const refLimpa = mesReferencia.trim();
+    const vencLimpo = dataVencimento.trim();
+
+    const matchRef = /^(\d{4})-(\d{2})$/.exec(refLimpa);
+    if (!matchRef) {
+      setErroForm('Informe o mês de referência no formato AAAA-MM.');
+      return;
+    }
+
+    const anoRef = Number(matchRef[1]);
+    const mesRef = Number(matchRef[2]);
+    if (mesRef < 1 || mesRef > 12 || anoRef < anoVigente) {
+      setErroForm(
+        `O mês de referência não pode ser anterior ao ano de ${anoVigente}.`,
+      );
+      return;
+    }
+
+    const matchVenc = /^(\d{4})-(\d{2})-(\d{2})$/.exec(vencLimpo);
+    if (!matchVenc) {
+      setErroForm(
+        'Informe uma data de vencimento completa no formato AAAA-MM-DD.',
+      );
+      return;
+    }
+
+    const anoVenc = Number(matchVenc[1]);
+    if (anoVenc < anoVigente) {
+      setErroForm(
+        `A data de vencimento não pode ser anterior ao ano de ${anoVigente}.`,
+      );
       return;
     }
 
@@ -183,8 +307,8 @@ export function PagamentosColaborador() {
         metodo: 'POST',
         corpo: {
           associadoId: idAssociado,
-          mesReferencia: mesReferencia.trim(),
-          dataVencimento: dataVencimento.trim(),
+          mesReferencia: refLimpa,
+          dataVencimento: vencLimpo,
           valor: valorNumerico,
         },
       });
@@ -192,14 +316,18 @@ export function PagamentosColaborador() {
       setMensalidades((anterior) => [criada, ...anterior]);
       setModalAberto(false);
       mostrarPopup(
-        `Mensalidade de ${formatarMoeda(Number(criada.valor))} gerada.`,
+        `Mensalidade ${formatarReferencia(criada.mesReferencia)} gerada • Vencimento ${formatarData(criada.dataVencimento)}.`,
       );
     } catch (excecao) {
-      setErroForm(
-        excecao instanceof ErroApi
-          ? excecao.mensagens.join(' ')
-          : 'Não foi possível gerar a mensalidade.',
-      );
+      if (excecao instanceof ErroApi) {
+        setErroForm(
+          excecao.status === 409
+            ? 'Já existe mensalidade cadastrada para este associado no mês de referência informado.'
+            : excecao.mensagens.join(' '),
+        );
+      } else {
+        setErroForm('Não foi possível gerar a mensalidade.');
+      }
     } finally {
       setSalvando(false);
     }
@@ -216,10 +344,20 @@ export function PagamentosColaborador() {
       );
 
       setMensalidades((anterior) =>
-        anterior.map((m) => (m.id === item.id ? atualizada : m)),
+        anterior.map((m) =>
+          m.id === item.id
+            ? {
+                ...m,
+                ...atualizada,
+                situacao: 'PAGO',
+                pagamentoInformado: false,
+                avisouPagamento: false,
+              }
+            : m,
+        ),
       );
       mostrarPopup(
-        `Pagamento de ${obterNomeAssociado(atualizada)} (${formatarReferencia(atualizada.mesReferencia)}) registrado.`,
+        `Pagamento de ${obterNomeAssociado(atualizada, associados)} (${formatarReferencia(atualizada.mesReferencia)}) confirmado como Pago.`,
       );
     } catch (excecao) {
       mostrarPopup(
@@ -235,35 +373,73 @@ export function PagamentosColaborador() {
   async function handleBaixarBoleto(item: MensalidadeApi) {
     setProcessandoId(item.id);
     try {
-      const token =
-        localStorage.getItem('token') ??
-        localStorage.getItem('access_token') ??
-        '';
-      const baseUrl =
-        (import.meta.env.VITE_API_URL as string | undefined)?.replace(
-          /\/+$/,
-          '',
-        ) ?? '';
+      const token = lerToken();
+      if (!token) {
+        throw new Error(
+          'Sessão sem token de autenticação. Faça login novamente.',
+        );
+      }
 
+      const baseUrl = resolverUrlBaseApi();
       const resposta = await fetch(`${baseUrl}/mensalidades/${item.id}/boleto`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
       });
 
       if (!resposta.ok) {
-        throw new Error('Falha ao baixar o boleto');
+        if (resposta.status === 401) {
+          removerToken();
+          window.dispatchEvent(new Event(EVENTO_SESSAO_EXPIRADA));
+          throw new Error('Sessão expirada ou não autorizada (401).');
+        }
+
+        let detalheErro = `Erro ${resposta.status} ao baixar o boleto.`;
+        try {
+          const textoErro = await resposta.text();
+          if (textoErro) {
+            const parsed = JSON.parse(textoErro) as {
+              message?: string | string[];
+            };
+            if (Array.isArray(parsed.message)) {
+              detalheErro = parsed.message.join(' ');
+            } else if (typeof parsed.message === 'string') {
+              detalheErro = parsed.message;
+            }
+          }
+        } catch {
+          // Mantém mensagem padrão caso resposta não seja JSON
+        }
+        throw new Error(detalheErro);
       }
 
       const blob = await resposta.blob();
-      const url = window.URL.createObjectURL(blob);
+      if (blob.size === 0) {
+        throw new Error('O arquivo PDF do boleto veio vazio.');
+      }
+
+      const pdfBlob =
+        blob.type === 'application/pdf'
+          ? blob
+          : new Blob([blob], { type: 'application/pdf' });
+
+      const url = window.URL.createObjectURL(pdfBlob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `mensalidade-${item.id}.pdf`;
+      link.download = `boleto-mensalidade-${item.id}-${item.mesReferencia || 'cobranca'}.pdf`;
       document.body.appendChild(link);
       link.click();
       link.remove();
-      window.URL.revokeObjectURL(url);
-    } catch {
-      mostrarPopup('Não foi possível gerar ou baixar o boleto PDF.');
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 1500);
+
+      mostrarPopup(`Boleto PDF da mensalidade #${item.id} baixado.`);
+    } catch (excecao) {
+      mostrarPopup(
+        excecao instanceof Error
+          ? excecao.message
+          : 'Não foi possível gerar ou baixar o boleto PDF.',
+      );
     } finally {
       setProcessandoId(null);
     }
@@ -275,7 +451,7 @@ export function PagamentosColaborador() {
     return mensalidades.filter((item) => {
       const bateStatus =
         filtroStatus === 'Todos' || item.situacao === filtroStatus;
-      const nome = obterNomeAssociado(item).toLowerCase();
+      const nome = obterNomeAssociado(item, associados).toLowerCase();
       const ref = formatarReferencia(item.mesReferencia).toLowerCase();
 
       const bateBusca =
@@ -286,7 +462,7 @@ export function PagamentosColaborador() {
 
       return bateStatus && bateBusca;
     });
-  }, [mensalidades, busca, filtroStatus]);
+  }, [mensalidades, associados, busca, filtroStatus]);
 
   const totalPago = mensalidades
     .filter((m) => m.situacao === 'PAGO')
@@ -306,7 +482,7 @@ export function PagamentosColaborador() {
         <NavbarAssociado
           breadcrumb="Associação Exemplo / Mensalidades"
           titulo="Gestão financeira e mensalidades"
-          subtitulo="Acompanhe mensalidades, lance cobranças, baixe boletos e registre pagamentos."
+          subtitulo="Acompanhe mensalidades, lance cobranças, baixe boletos e confirme pagamentos informados."
           acao={
             <button
               type="button"
@@ -341,7 +517,7 @@ export function PagamentosColaborador() {
             type="text"
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar por associado ou referência (ex.: 11/2026)"
+            placeholder="Buscar por associado ou referência (ex.: 12/2026)"
             aria-label="Buscar mensalidade"
             className="flex-1 h-10 px-4 rounded-md border border-slate-200 bg-white text-xs text-teal-dark placeholder:text-slate-400 focus:outline-none focus:border-teal-primary"
           />
@@ -423,11 +599,14 @@ export function PagamentosColaborador() {
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {mensalidadesFiltradas.map((item) => {
                       const estaProcessando = processandoId === item.id;
+                      const avisadoPeloAssociado =
+                        item.situacao !== 'PAGO' &&
+                        associadoInformouPagamento(item);
 
                       return (
                         <tr key={item.id} className="hover:bg-slate-50/50">
                           <td className="py-4 px-4 align-top font-semibold text-teal-dark">
-                            {obterNomeAssociado(item)}
+                            {obterNomeAssociado(item, associados)}
                           </td>
 
                           <td className="py-4 px-4 align-top text-slate-600">
@@ -442,9 +621,9 @@ export function PagamentosColaborador() {
                             {formatarMoeda(Number(item.valor))}
                           </td>
 
-                          <td className="py-4 px-4 align-top whitespace-nowrap">
+                          <td className="py-4 px-4 align-top">
                             <span
-                              className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                              className={`inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap ${
                                 item.situacao === 'PAGO'
                                   ? 'text-emerald-700'
                                   : item.situacao === 'PENDENTE'
@@ -463,6 +642,12 @@ export function PagamentosColaborador() {
                               />
                               {rotuloSituacao(item.situacao)}
                             </span>
+
+                            {avisadoPeloAssociado && (
+                              <span className="block mt-1 text-[10px] font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded px-2 py-0.5 w-fit">
+                                Associado informou pagamento
+                              </span>
+                            )}
                           </td>
 
                           <td className="py-4 px-4 align-top whitespace-nowrap">
@@ -476,7 +661,9 @@ export function PagamentosColaborador() {
                                 >
                                   {estaProcessando
                                     ? 'Processando...'
-                                    : 'Registrar pagamento'}
+                                    : avisadoPeloAssociado
+                                      ? 'Confirmar e marcar como pago'
+                                      : 'Marcar como pago'}
                                 </button>
                               )}
 
@@ -536,23 +723,45 @@ export function PagamentosColaborador() {
             <form onSubmit={handleCriarCobranca} className="mt-5 space-y-3.5">
               <div>
                 <label
-                  htmlFor="associado-id-mensalidade"
+                  htmlFor="buscar-associado-modal"
                   className="block text-[11px] font-semibold text-teal-dark mb-1"
                 >
-                  ID do associado
+                  Buscar associado pelo nome
                 </label>
                 <input
-                  id="associado-id-mensalidade"
-                  type="number"
-                  min={1}
-                  value={associadoIdInput}
+                  id="buscar-associado-modal"
+                  type="text"
+                  value={buscaAssociadoModal}
+                  onChange={(e) => setBuscaAssociadoModal(e.target.value)}
+                  placeholder="Digite o nome do associado..."
+                  className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary mb-2"
+                />
+
+                <label
+                  htmlFor="select-associado-modal"
+                  className="block text-[11px] font-semibold text-teal-dark mb-1"
+                >
+                  Associado
+                </label>
+                <select
+                  id="select-associado-modal"
+                  value={associadoIdSelecionado}
                   onChange={(e) => {
-                    setAssociadoIdInput(e.target.value);
+                    setAssociadoIdSelecionado(e.target.value);
                     if (erroForm) setErroForm(null);
                   }}
-                  placeholder="Ex.: 1"
-                  className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
-                />
+                  className="w-full h-9 px-3 rounded-md border border-slate-200 bg-white text-xs text-teal-dark focus:outline-none focus:border-teal-primary cursor-pointer"
+                >
+                  {associadosFiltradosModal.length === 0 ? (
+                    <option value="">Nenhum associado encontrado</option>
+                  ) : (
+                    associadosFiltradosModal.map((assoc) => (
+                      <option key={assoc.id} value={String(assoc.id)}>
+                        {assoc.nomeCompleto}
+                      </option>
+                    ))
+                  )}
+                </select>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -561,17 +770,17 @@ export function PagamentosColaborador() {
                     htmlFor="referencia-mensalidade"
                     className="block text-[11px] font-semibold text-teal-dark mb-1"
                   >
-                    Mês referência (AAAA-MM)
+                    Mês referência (a partir de {anoAtual})
                   </label>
                   <input
                     id="referencia-mensalidade"
-                    type="text"
+                    type="month"
+                    min={minMesReferencia}
                     value={mesReferencia}
                     onChange={(e) => {
                       setMesReferencia(e.target.value);
                       if (erroForm) setErroForm(null);
                     }}
-                    placeholder="2026-12"
                     className="w-full h-9 px-3 rounded-md border border-slate-200 text-xs text-teal-dark focus:outline-none focus:border-teal-primary"
                   />
                 </div>
@@ -581,11 +790,12 @@ export function PagamentosColaborador() {
                     htmlFor="vencimento-mensalidade"
                     className="block text-[11px] font-semibold text-teal-dark mb-1"
                   >
-                    Vencimento
+                    Vencimento (a partir de {anoAtual})
                   </label>
                   <input
                     id="vencimento-mensalidade"
                     type="date"
+                    min={minDataVencimento}
                     value={dataVencimento}
                     onChange={(e) => {
                       setDataVencimento(e.target.value);
